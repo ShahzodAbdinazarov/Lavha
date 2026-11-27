@@ -384,7 +384,52 @@ public class SvipeDirect {
                 finishSync(account);
                 return;
             }
+            registerPushToken(account, token);
             flushOutbox(account, token, () -> fetchUpdates(account, token));
+        });
+    }
+
+    private static final String PREF_PUSH_TOKEN = "svipe_direct_push_token";
+
+    /** Tell the backend this install's FCM token (once per token change), so a Svipe message wakes it. */
+    private static void registerPushToken(int account, String bearer) {
+        final String fcm = org.telegram.messenger.SharedConfig.pushString;
+        if (TextUtils.isEmpty(fcm) || org.telegram.messenger.SharedConfig.pushType != org.telegram.messenger.PushListenerController.PUSH_TYPE_FIREBASE) {
+            return;
+        }
+        final SharedPreferences prefs = MessagesController.getMainSettings(account);
+        if (fcm.equals(prefs.getString(PREF_PUSH_TOKEN, null))) {
+            return;
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("token", fcm);
+            SvipeApi.put("/v1/direct/push-token", body, bearer, (r, code, err) -> {
+                if (code == 200) {
+                    prefs.edit().putString(PREF_PUSH_TOKEN, fcm).apply();
+                }
+            });
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** FCM "new Svipe message" for Telegram user {@code toTgId}: fetch it now (the notification follows). */
+    public static void onPush(String toTgId) {
+        AndroidUtilities.runOnUIThread(() -> {
+            ApplicationLoader.postInitApplication();
+            long to;
+            try {
+                to = Long.parseLong(toTgId);
+            } catch (Exception e) {
+                return;
+            }
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                UserConfig uc = UserConfig.getInstance(a);
+                if (uc.isClientActivated() && uc.getClientUserId() == to) {
+                    syncNow(a);
+                }
+            }
         });
     }
 

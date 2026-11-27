@@ -26,6 +26,11 @@ public class GcmPushListenerService extends FirebaseMessagingService {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("FCM received data: " + data + " from: " + from);
         }
+        if (data != null && "direct".equals(data.get("svipe"))) {
+            // Svipe — our backend's "new Svipe message" wake-up, not a Telegram push.
+            org.telegram.svipe.SvipeDirect.onPush(data.get("to"));
+            return;
+        }
 
         PushListenerController.processRemoteMessage(PushListenerController.PUSH_TYPE_FIREBASE, data.get("p"), time);
     }
