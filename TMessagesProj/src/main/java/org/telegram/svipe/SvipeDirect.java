@@ -691,7 +691,7 @@ public class SvipeDirect {
         else if (e instanceof TLRPC.TL_messageEntityPre) { t = "pre"; if (!TextUtils.isEmpty(e.language)) j.put("lang", e.language); }
         else if (e instanceof TLRPC.TL_messageEntityTextUrl) { t = "text_url"; j.put("url", e.url); }
         else if (e instanceof TLRPC.TL_messageEntityBlockquote) { t = "blockquote"; if (e.collapsed) j.put("collapsed", true); }
-        else if (e instanceof TLRPC.TL_messageEntityCustomEmoji) { t = "custom_emoji"; j.put("doc", ((TLRPC.TL_messageEntityCustomEmoji) e).document_id); }
+        else if (e instanceof TLRPC.TL_messageEntityCustomEmoji) { t = "custom_emoji"; j.put("doc", Long.toString(((TLRPC.TL_messageEntityCustomEmoji) e).document_id)); // string: a JSON double loses 64-bit ids }
         else if (e instanceof TLRPC.TL_messageEntityMentionName) { t = "mention_name"; j.put("user", ((TLRPC.TL_messageEntityMentionName) e).user_id); }
         else if (e instanceof TLRPC.TL_inputMessageEntityMentionName) {
             TLRPC.InputUser u = ((TLRPC.TL_inputMessageEntityMentionName) e).user_id;
@@ -775,7 +775,7 @@ public class SvipeDirect {
             case "blockquote": e = new TLRPC.TL_messageEntityBlockquote(); e.collapsed = j.optBoolean("collapsed", false); break;
             case "custom_emoji": {
                 TLRPC.TL_messageEntityCustomEmoji ce = new TLRPC.TL_messageEntityCustomEmoji();
-                ce.document_id = j.optLong("doc");
+                try { ce.document_id = Long.parseLong(j.optString("doc", "0")); } catch (NumberFormatException ignore) { return null; }
                 e = ce;
                 break;
             }
