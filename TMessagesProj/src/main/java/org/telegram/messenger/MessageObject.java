@@ -8284,7 +8284,9 @@ public class MessageObject {
     }
 
     public Spannable replaceAnimatedEmoji(CharSequence text, Paint.FontMetricsInt fontMetricsInt) {
-        return replaceAnimatedEmoji(text, getEntities(), fontMetricsInt, false);
+        // Svipe: the APK warning card replaced the sender's text, so the sender's custom-emoji offsets
+        // point into OUR words — they painted casino emoji over "virus" (2026-11-28). The card has none.
+        return replaceAnimatedEmoji(text, svipeApkBlocked ? new ArrayList<>() : getEntities(), fontMetricsInt, false);
     }
 
     public static Spannable replaceAnimatedEmoji(CharSequence text, ArrayList<TLRPC.MessageEntity> entities, Paint.FontMetricsInt fontMetricsInt) {
