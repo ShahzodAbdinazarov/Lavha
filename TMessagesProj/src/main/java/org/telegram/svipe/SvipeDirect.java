@@ -30,7 +30,6 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.SerializedData;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.LaunchActivity;
@@ -419,10 +418,22 @@ public class SvipeDirect {
                     Pending p = new Pending();
                     p.dialogId = c.longValue(0);
                     p.clientId = c.stringValue(1);
-                    p.body = c.byteArrayValue(2);
-                    if (p.body != null) {
-                        pending.add(p);
+                    TLRPC.Message m = c.tlObjectValue(2, TLRPC.Message::TLdeserialize, false);
+                    if (m == null) {
+                        continue;
                     }
+                    String replyCid = null;
+                    if (m.reply_to != null && m.reply_to.reply_to_msg_id != 0) {
+                        SQLiteCursor rc = storage.getDatabase().queryFinalized(String.format(Locale.US,
+                                "SELECT client_id FROM svipe_direct_messages WHERE uid = %d AND mid = %d LIMIT 1",
+                                p.dialogId, m.reply_to.reply_to_msg_id));
+                        if (rc.next()) {
+                            replyCid = rc.stringValue(0);
+                        }
+                        rc.dispose();
+                    }
+                    p.body = encodeBody(m, replyCid).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    pending.add(p);
                 }
                 c.dispose();
             } catch (Exception e) {
@@ -551,14 +562,13 @@ public class SvipeDirect {
                 if (existing >= 0) {
                     continue; // already have it (or I deleted it here)
                 }
-                TLRPC.Message parsed = decode(it.optString("body_b64", ""));
-                if (parsed == null || TextUtils.isEmpty(parsed.message)) {
+                Body parsed = decodeBody(it.optString("body_b64", ""));
+                if (parsed == null || TextUtils.isEmpty(parsed.text)) {
                     continue;
                 }
-                int replyMid = parsed.reply_to != null && MessageObject.isEphemeralMessageId(parsed.reply_to.reply_to_msg_id)
-                        ? parsed.reply_to.reply_to_msg_id : 0;
+                int replyMid = parsed.replyClientId != null ? localMid(parsed.replyClientId) : 0;
                 TLRPC.TL_message msg = build(localMid(clientId), from, dialogId, out, it.optInt("date"),
-                        parsed.message, parsed.entities, replyMid, sanitizeFwd(parsed.fwd_from));
+                        parsed.text, parsed.entities, replyMid, parsed.fwd);
                 msg.svipeDirectClientId = clientId;
                 upsert(db, dialogId, clientId, msg, STATE_SENT);
                 added.add(msg);
@@ -621,17 +631,172 @@ public class SvipeDirect {
         return m;
     }
 
-    private static TLRPC.Message decode(String b64) {
+    // ---- wire format (shared with Svipe Desktop: app-neutral JSON, NOT Telegram TL) ----
+    //
+    // {"v":1, "text":"...", "entities":[{"t":"bold","o":0,"l":4}, ...],
+    //  "reply_to":"<client_id of a Svipe message>", "fwd":{"user":id | "channel":id, "name":"...", "date":n}}
+    // TL bytes would tie the format to one client's API layer; Android and Desktop sit on different ones.
+
+    static final class Body {
+        String text;
+        ArrayList<TLRPC.MessageEntity> entities = new ArrayList<>();
+        String replyClientId;
+        TLRPC.MessageFwdHeader fwd;
+    }
+
+    static String encodeBody(TLRPC.Message m, String replyClientId) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("v", 1);
+        o.put("text", m.message == null ? "" : m.message);
+        JSONArray ents = new JSONArray();
+        if (m.entities != null) {
+            for (TLRPC.MessageEntity e : m.entities) {
+                JSONObject j = encodeEntity(e);
+                if (j != null) {
+                    ents.put(j);
+                }
+            }
+        }
+        if (ents.length() > 0) {
+            o.put("entities", ents);
+        }
+        if (replyClientId != null) {
+            o.put("reply_to", replyClientId);
+        }
+        if (m.fwd_from != null) {
+            JSONObject f = new JSONObject();
+            if (m.fwd_from.from_id instanceof TLRPC.TL_peerUser) {
+                f.put("user", m.fwd_from.from_id.user_id);
+            } else if (m.fwd_from.from_id instanceof TLRPC.TL_peerChannel) {
+                f.put("channel", m.fwd_from.from_id.channel_id);
+            }
+            if (!TextUtils.isEmpty(m.fwd_from.from_name)) {
+                f.put("name", m.fwd_from.from_name);
+            }
+            f.put("date", m.fwd_from.date);
+            o.put("fwd", f);
+        }
+        return o.toString();
+    }
+
+    private static JSONObject encodeEntity(TLRPC.MessageEntity e) throws Exception {
+        String t;
+        JSONObject j = new JSONObject();
+        if (e instanceof TLRPC.TL_messageEntityBold) t = "bold";
+        else if (e instanceof TLRPC.TL_messageEntityItalic) t = "italic";
+        else if (e instanceof TLRPC.TL_messageEntityUnderline) t = "underline";
+        else if (e instanceof TLRPC.TL_messageEntityStrike) t = "strike";
+        else if (e instanceof TLRPC.TL_messageEntitySpoiler) t = "spoiler";
+        else if (e instanceof TLRPC.TL_messageEntityCode) t = "code";
+        else if (e instanceof TLRPC.TL_messageEntityPre) { t = "pre"; if (!TextUtils.isEmpty(e.language)) j.put("lang", e.language); }
+        else if (e instanceof TLRPC.TL_messageEntityTextUrl) { t = "text_url"; j.put("url", e.url); }
+        else if (e instanceof TLRPC.TL_messageEntityBlockquote) { t = "blockquote"; if (e.collapsed) j.put("collapsed", true); }
+        else if (e instanceof TLRPC.TL_messageEntityCustomEmoji) { t = "custom_emoji"; j.put("doc", ((TLRPC.TL_messageEntityCustomEmoji) e).document_id); }
+        else if (e instanceof TLRPC.TL_messageEntityMentionName) { t = "mention_name"; j.put("user", ((TLRPC.TL_messageEntityMentionName) e).user_id); }
+        else if (e instanceof TLRPC.TL_inputMessageEntityMentionName) {
+            TLRPC.InputUser u = ((TLRPC.TL_inputMessageEntityMentionName) e).user_id;
+            if (u == null) return null;
+            t = "mention_name"; j.put("user", u.user_id);
+        }
+        else if (e instanceof TLRPC.TL_messageEntityUrl) t = "url";
+        else if (e instanceof TLRPC.TL_messageEntityEmail) t = "email";
+        else if (e instanceof TLRPC.TL_messageEntityMention) t = "mention";
+        else if (e instanceof TLRPC.TL_messageEntityHashtag) t = "hashtag";
+        else if (e instanceof TLRPC.TL_messageEntityCashtag) t = "cashtag";
+        else if (e instanceof TLRPC.TL_messageEntityBotCommand) t = "bot_command";
+        else if (e instanceof TLRPC.TL_messageEntityPhone) t = "phone";
+        else return null;
+        j.put("t", t);
+        j.put("o", e.offset);
+        j.put("l", e.length);
+        return j;
+    }
+
+    static Body decodeBody(String b64) {
         try {
-            byte[] raw = Base64.decode(b64, Base64.DEFAULT);
-            SerializedData data = new SerializedData(raw);
-            TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
-            data.cleanup();
-            return m;
+            String json = new String(Base64.decode(b64, Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8);
+            JSONObject o = new JSONObject(json);
+            Body b = new Body();
+            b.text = o.optString("text", "");
+            JSONArray ents = o.optJSONArray("entities");
+            if (ents != null) {
+                for (int i = 0; i < ents.length(); i++) {
+                    TLRPC.MessageEntity e = decodeEntity(ents.optJSONObject(i));
+                    if (e != null && e.offset >= 0 && e.length > 0 && e.offset + e.length <= b.text.length()) {
+                        b.entities.add(e);
+                    }
+                }
+            }
+            String reply = o.optString("reply_to", "");
+            if (reply.matches("^[0-9a-f]{32}$")) {
+                b.replyClientId = reply;
+            }
+            JSONObject f = o.optJSONObject("fwd");
+            if (f != null) {
+                TLRPC.TL_messageFwdHeader h = new TLRPC.TL_messageFwdHeader();
+                if (f.has("user")) {
+                    h.from_id = new TLRPC.TL_peerUser();
+                    h.from_id.user_id = f.optLong("user");
+                    h.flags |= TLObject.FLAG_0;
+                } else if (f.has("channel")) {
+                    h.from_id = new TLRPC.TL_peerChannel();
+                    h.from_id.channel_id = f.optLong("channel");
+                    h.flags |= TLObject.FLAG_0;
+                }
+                String name = f.optString("name", "");
+                if (!name.isEmpty()) {
+                    h.from_name = name;
+                    h.flags |= TLObject.FLAG_5;
+                }
+                h.date = f.optInt("date");
+                b.fwd = h.flags != 0 ? h : null;
+            }
+            return b;
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
         }
+    }
+
+    private static TLRPC.MessageEntity decodeEntity(JSONObject j) {
+        if (j == null) {
+            return null;
+        }
+        TLRPC.MessageEntity e;
+        switch (j.optString("t", "")) {
+            case "bold": e = new TLRPC.TL_messageEntityBold(); break;
+            case "italic": e = new TLRPC.TL_messageEntityItalic(); break;
+            case "underline": e = new TLRPC.TL_messageEntityUnderline(); break;
+            case "strike": e = new TLRPC.TL_messageEntityStrike(); break;
+            case "spoiler": e = new TLRPC.TL_messageEntitySpoiler(); break;
+            case "code": e = new TLRPC.TL_messageEntityCode(); break;
+            case "pre": e = new TLRPC.TL_messageEntityPre(); e.language = j.optString("lang", ""); break;
+            case "text_url": e = new TLRPC.TL_messageEntityTextUrl(); e.url = j.optString("url", ""); break;
+            case "blockquote": e = new TLRPC.TL_messageEntityBlockquote(); e.collapsed = j.optBoolean("collapsed", false); break;
+            case "custom_emoji": {
+                TLRPC.TL_messageEntityCustomEmoji ce = new TLRPC.TL_messageEntityCustomEmoji();
+                ce.document_id = j.optLong("doc");
+                e = ce;
+                break;
+            }
+            case "mention_name": {
+                TLRPC.TL_messageEntityMentionName mn = new TLRPC.TL_messageEntityMentionName();
+                mn.user_id = j.optLong("user");
+                e = mn;
+                break;
+            }
+            case "url": e = new TLRPC.TL_messageEntityUrl(); break;
+            case "email": e = new TLRPC.TL_messageEntityEmail(); break;
+            case "mention": e = new TLRPC.TL_messageEntityMention(); break;
+            case "hashtag": e = new TLRPC.TL_messageEntityHashtag(); break;
+            case "cashtag": e = new TLRPC.TL_messageEntityCashtag(); break;
+            case "bot_command": e = new TLRPC.TL_messageEntityBotCommand(); break;
+            case "phone": e = new TLRPC.TL_messageEntityPhone(); break;
+            default: return null;
+        }
+        e.offset = j.optInt("o", -1);
+        e.length = j.optInt("l", 0);
+        return e;
     }
 
     private static void upsert(SQLiteDatabase db, long dialogId, String clientId, TLRPC.Message msg, int state) throws Exception {
