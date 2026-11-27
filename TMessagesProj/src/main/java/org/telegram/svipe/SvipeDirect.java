@@ -130,8 +130,98 @@ public class SvipeDirect {
         final long me = UserConfig.getInstance(account).getClientUserId();
         int replyMid = replyTo != null && isDirect(replyTo) ? replyTo.getId() : 0;
         TLRPC.TL_message msg = build(localMid(clientId), me, dialogId, true,
-                ConnectionsManager.getInstance(account).getCurrentTime(), text[0].toString(), entities, replyMid);
+                ConnectionsManager.getInstance(account).getCurrentTime(), text[0].toString(), entities, replyMid, null);
         msg.svipeDirectClientId = clientId;
+        enqueue(account, dialogId, clientId, msg);
+    }
+
+    /** True if any of {@code messages} travelled via Svipe — a forward of it must not reach Telegram. */
+    public static boolean hasDirect(ArrayList<MessageObject> messages) {
+        if (messages != null) {
+            for (int i = 0; i < messages.size(); i++) {
+                if (isDirect(messages.get(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Forward the Svipe messages among {@code messages} to {@code dialogId} through Svipe as well, and return
+     * the rest (the ordinary Telegram ones) for the normal forward. A target Svipe cannot reach yet (group,
+     * channel, bot, Saved Messages) gets nothing: the user is told, and the text never goes to Telegram.
+     */
+    public static ArrayList<MessageObject> forwardDirect(int account, long dialogId, ArrayList<MessageObject> messages,
+                                                         boolean forwardFromMyName) {
+        final ArrayList<MessageObject> rest = new ArrayList<>();
+        final ArrayList<MessageObject> direct = new ArrayList<>();
+        for (int i = 0; i < messages.size(); i++) {
+            MessageObject m = messages.get(i);
+            (isDirect(m) ? direct : rest).add(m);
+        }
+        if (direct.isEmpty()) {
+            return rest;
+        }
+        if (!canSendTo(account, dialogId)) {
+            AndroidUtilities.runOnUIThread(() -> android.widget.Toast.makeText(ApplicationLoader.applicationContext,
+                    LocaleController.getString(R.string.SvipeDirectForwardOnlyPrivate), android.widget.Toast.LENGTH_LONG).show());
+            return rest;
+        }
+        final long me = UserConfig.getInstance(account).getClientUserId();
+        final int now = ConnectionsManager.getInstance(account).getCurrentTime();
+        for (MessageObject src : direct) {
+            TLRPC.Message o = src.messageOwner;
+            if (TextUtils.isEmpty(o.message)) {
+                continue;
+            }
+            TLRPC.MessageFwdHeader fwd = null;
+            if (!forwardFromMyName) {
+                if (o.fwd_from != null) {
+                    fwd = sanitizeFwd(o.fwd_from); // forward of a forward keeps the original author
+                } else {
+                    fwd = new TLRPC.TL_messageFwdHeader();
+                    fwd.from_id = new TLRPC.TL_peerUser();
+                    fwd.from_id.user_id = src.getFromChatId();
+                    fwd.flags |= TLObject.FLAG_0;
+                    fwd.date = o.date;
+                }
+            }
+            String clientId = newClientId();
+            TLRPC.TL_message msg = build(localMid(clientId), me, dialogId, true, now, o.message, o.entities, 0, fwd);
+            msg.svipeDirectClientId = clientId;
+            enqueue(account, dialogId, clientId, msg);
+        }
+        return rest;
+    }
+
+    /** Keep only who/when of a forward header — nothing that would make the client ask Telegram for more. */
+    static TLRPC.MessageFwdHeader sanitizeFwd(TLRPC.MessageFwdHeader in) {
+        if (in == null || (in.from_id == null && TextUtils.isEmpty(in.from_name))) {
+            return null;
+        }
+        TLRPC.TL_messageFwdHeader h = new TLRPC.TL_messageFwdHeader();
+        if (in.from_id instanceof TLRPC.TL_peerUser) {
+            h.from_id = new TLRPC.TL_peerUser();
+            h.from_id.user_id = in.from_id.user_id;
+            h.flags |= TLObject.FLAG_0;
+        } else if (in.from_id instanceof TLRPC.TL_peerChannel) {
+            h.from_id = new TLRPC.TL_peerChannel();
+            h.from_id.channel_id = in.from_id.channel_id;
+            h.flags |= TLObject.FLAG_0;
+        }
+        if (!TextUtils.isEmpty(in.from_name)) {
+            h.from_name = in.from_name;
+            h.flags |= TLObject.FLAG_5;
+        }
+        if (h.flags == 0) {
+            return null;
+        }
+        h.date = in.date;
+        return h;
+    }
+
+    private static void enqueue(int account, long dialogId, String clientId, TLRPC.TL_message msg) {
         final MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
             try {
@@ -468,7 +558,7 @@ public class SvipeDirect {
                 int replyMid = parsed.reply_to != null && MessageObject.isEphemeralMessageId(parsed.reply_to.reply_to_msg_id)
                         ? parsed.reply_to.reply_to_msg_id : 0;
                 TLRPC.TL_message msg = build(localMid(clientId), from, dialogId, out, it.optInt("date"),
-                        parsed.message, parsed.entities, replyMid);
+                        parsed.message, parsed.entities, replyMid, sanitizeFwd(parsed.fwd_from));
                 msg.svipeDirectClientId = clientId;
                 upsert(db, dialogId, clientId, msg, STATE_SENT);
                 added.add(msg);
@@ -499,7 +589,7 @@ public class SvipeDirect {
     // ---- message construction / storage ----
 
     static TLRPC.TL_message build(int mid, long fromId, long dialogId, boolean out, int date, String text,
-                                  ArrayList<TLRPC.MessageEntity> entities, int replyMid) {
+                                  ArrayList<TLRPC.MessageEntity> entities, int replyMid, TLRPC.MessageFwdHeader fwd) {
         TLRPC.TL_message m = new TLRPC.TL_message();
         m.id = mid;
         m.out = out;
@@ -522,6 +612,10 @@ public class SvipeDirect {
             r.reply_to_msg_id = replyMid;
             m.reply_to = r;
             m.flags |= TLObject.FLAG_3;
+        }
+        if (fwd != null) {
+            m.fwd_from = fwd;
+            m.flags |= TLObject.FLAG_2;
         }
         m.svipeDirect = true;
         return m;

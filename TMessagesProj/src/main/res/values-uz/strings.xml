@@ -474,4 +474,6 @@
     <string name="SvipeDirectSend">Svipe orqali yuborish</string>
     <string name="SvipeDirectHint">Svipe orqali</string>
     <string name="SvipeDirectChannel">Svipe xabarlari</string>
+    <string name="SvipeDirectMenuHint">Bu xabar faqat Svipe orqali yuborilgan — Telegram uni ko\'rmagan.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Svipe orqali kelgan xabarlarni hozircha faqat shaxsiy chatlarga uzatish mumkin.</string>
 </resources>

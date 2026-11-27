@@ -2247,6 +2247,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        if (org.telegram.svipe.SvipeDirect.hasDirect(messages)) {
+            // Svipe — a message that came via Svipe is forwarded via Svipe too; it never reaches Telegram.
+            ArrayList<MessageObject> rest = org.telegram.svipe.SvipeDirect.forwardDirect(currentAccount, peer, messages, forwardFromMyName);
+            return rest.isEmpty() ? 0 : sendMessage(rest, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;

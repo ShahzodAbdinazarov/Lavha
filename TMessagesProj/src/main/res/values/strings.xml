@@ -12150,4 +12150,6 @@
     <string name="SvipeDirectSend">Send via Svipe</string>
     <string name="SvipeDirectHint">via Svipe</string>
     <string name="SvipeDirectChannel">Svipe messages</string>
+    <string name="SvipeDirectMenuHint">Sent via Svipe only — Telegram never saw this message.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Messages sent via Svipe can only be forwarded to private chats for now.</string>
 </resources>

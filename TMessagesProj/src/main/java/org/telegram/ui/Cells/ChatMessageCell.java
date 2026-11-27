@@ -15783,6 +15783,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             svipeDel.setSpan(new android.text.style.ForegroundColorSpan(getThemedColor(Theme.key_text_RedRegular)), 0, svipeDel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             currentTimeString = TextUtils.concat(svipeDel, "  ", currentTimeString);
         }
+        if (currentMessageObject.messageOwner.svipeDirect && currentTimeString != null) { // Svipe — "via Svipe only" mark before the time
+            SpannableStringBuilder mark = new SpannableStringBuilder("* ");
+            ColoredImageSpan markSpan = new ColoredImageSpan(R.drawable.svipe_direct_mark);
+            markSpan.setSize(dp(11));
+            mark.setSpan(markSpan, 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            currentTimeString = TextUtils.concat(mark, currentTimeString);
+            timeTextWidth = timeWidth = (int) Math.ceil(Layout.getDesiredWidth(currentTimeString, Theme.chat_timePaint));
+        } else
         timeTextWidth = timeWidth = (int) Math.ceil(Theme.chat_timePaint.measureText(currentTimeString, 0, currentTimeString == null ? 0 : currentTimeString.length()));
         if (currentMessageObject.scheduled && currentMessageObject.messageOwner.date == 0x7FFFFFFE || currentMessageObject.notime) {
             timeWidth -= dp(8);
@@ -16030,7 +16038,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         final boolean isEphemeral = (messageObject.isEphemeralAndNotWelcome()
             || messageObject.messageOwner.ephemeralAnchorMsgId != 0
             || messageObject.isWelcomeMessage() && messageObject.messageOwner.welcomeTemplateFirst
-        ) && !messageObject.isWelcomeAnchored();
+        ) && !messageObject.isWelcomeAnchored() && !messageObject.messageOwner.svipeDirect; // Svipe — marked by the time instead
 
         if (isEphemeral) {
             final ColoredImageSpan coloredImageSpan = new ColoredImageSpan(R.drawable.mini_ephemeral_hidden_14);
@@ -16038,9 +16046,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             // coloredImageSpan.setTopOffset(1);
             SpannableStringBuilder ssb = new SpannableStringBuilder("* ");
 
-            if (messageObject.messageOwner.svipeDirect) {
-                ssb.append(getString(R.string.SvipeDirectHint)); // Svipe — sent/received via Svipe only
-            } else if (delegate != null && delegate.getChatMode() == ChatActivity.MODE_WELCOME_MESSAGES) {
+            if (delegate != null && delegate.getChatMode() == ChatActivity.MODE_WELCOME_MESSAGES) {
                 ssb.append(getString(R.string.EphemeralMessageVisibleToYou));
             } else if (messageObject.isOut()) {
                 final long botId = messageObject.getEphemeralReceiverBotId();

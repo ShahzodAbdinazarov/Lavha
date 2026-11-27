@@ -33456,10 +33456,10 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
-            if (selectedObject != null && selectedObject.isEphemeral() && !org.telegram.svipe.SvipeDirect.isDirect(selectedObject) && chatMode != MODE_WELCOME_MESSAGES && !showWelcomeMessageRevertOption(selectedObject)) {
+            if (selectedObject != null && selectedObject.isEphemeral() && chatMode != MODE_WELCOME_MESSAGES && !showWelcomeMessageRevertOption(selectedObject)) {
                 popupLayout.addView(new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
 
-                View tapAndHoldView = createMenuTextOption(getContext(), themeDelegate, getString(R.string.EphemeralMessageMenuHint), 13);
+                View tapAndHoldView = createMenuTextOption(getContext(), themeDelegate, getString(org.telegram.svipe.SvipeDirect.isDirect(selectedObject) ? R.string.SvipeDirectMenuHint : R.string.EphemeralMessageMenuHint), 13); // Svipe
                 tapAndHoldView.setMinimumHeight(dp(32));
                 popupLayout.addView(tapAndHoldView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             }

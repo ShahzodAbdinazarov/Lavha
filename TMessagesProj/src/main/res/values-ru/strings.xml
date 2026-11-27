@@ -747,4 +747,6 @@
     <string name="SvipeDirectSend">Отправить через Svipe</string>
     <string name="SvipeDirectHint">через Svipe</string>
     <string name="SvipeDirectChannel">Сообщения Svipe</string>
+    <string name="SvipeDirectMenuHint">Отправлено только через Svipe — Telegram это сообщение не видел.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Сообщения через Svipe пока можно пересылать только в личные чаты.</string>
 </resources>
