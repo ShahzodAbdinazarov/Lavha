@@ -9571,6 +9571,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void deleteEphemeralMessage(long dialogId, int topicId, MessageObject ephemeralMessage) {
+        if (org.telegram.svipe.SvipeDirect.isDirect(ephemeralMessage)) {
+            // Svipe — a "via Svipe" message: never ask Telegram to delete it, it never had it.
+            org.telegram.svipe.SvipeDirect.delete(currentAccount, dialogId != 0 ? dialogId : ephemeralMessage.getDialogId(), ephemeralMessage);
+            return;
+        }
         final ArrayList<Integer> messages = new ArrayList<>();
         messages.add(ephemeralMessage.getId());
 

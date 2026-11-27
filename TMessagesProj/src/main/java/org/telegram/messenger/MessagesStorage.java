@@ -10023,6 +10023,11 @@ public class MessagesStorage extends BaseController {
                     }
                 }
 
+                // Svipe — "via Svipe" messages (SvipeDirect): shown as ephemeral, sorted by date with the rest.
+                if (mode == 0 && threadMessageId == 0 && dialogId > 0) {
+                    messagesCount += org.telegram.svipe.SvipeDirect.mergeInto(currentAccount, database, dialogId, res.messages);
+                }
+
                 Collections.sort(res.messages, (lhs, rhs) -> {
                     if (MessageObject.isEphemeralMessageId(lhs.id) || MessageObject.isEphemeralMessageId(rhs.id)) {
                         if (lhs.date > rhs.date) {

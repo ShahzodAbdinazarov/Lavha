@@ -31026,6 +31026,9 @@ public class ChatActivity extends BaseFragment implements
         super.onResume();
         checkShowBlur(false);
         activityResumeTime = System.currentTimeMillis();
+        if (chatMode == MODE_DEFAULT && dialog_id > 0) {
+            org.telegram.svipe.SvipeDirect.setOpenChat(currentAccount, dialog_id); // Svipe — poll fast here
+        }
         // Svipe: a public channel the user just opened is one the indexer may never have reached —
         // report it. Deduped client-side and server-side, so opening the same chat twice costs one
         // call ever, and a private chat or a group reports nothing.
@@ -31249,6 +31252,7 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onPause() {
         super.onPause();
+        org.telegram.svipe.SvipeDirect.clearOpenChat(dialog_id); // Svipe
         scrolling = false;
         if (scrimPopupWindow != null) {
             scrimPopupWindow.setPauseNotifications(false);
@@ -33452,7 +33456,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
-            if (selectedObject != null && selectedObject.isEphemeral() && chatMode != MODE_WELCOME_MESSAGES && !showWelcomeMessageRevertOption(selectedObject)) {
+            if (selectedObject != null && selectedObject.isEphemeral() && !org.telegram.svipe.SvipeDirect.isDirect(selectedObject) && chatMode != MODE_WELCOME_MESSAGES && !showWelcomeMessageRevertOption(selectedObject)) {
                 popupLayout.addView(new ActionBarPopupWindow.GapView(contentView.getContext(), themeDelegate), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
 
                 View tapAndHoldView = createMenuTextOption(getContext(), themeDelegate, getString(R.string.EphemeralMessageMenuHint), 13);

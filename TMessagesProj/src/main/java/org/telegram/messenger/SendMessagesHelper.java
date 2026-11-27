@@ -4477,6 +4477,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         long peer = sendMessageParams.peer;
         String path = sendMessageParams.path;
         MessageObject replyToMsg = sendMessageParams.replyToMsg;
+        if (org.telegram.svipe.SvipeDirect.isDirect(replyToMsg)) {
+            replyToMsg = null; // Svipe — Telegram never saw that message; send without the reply
+        }
         MessageObject replyToTopMsg = sendMessageParams.replyToTopMsg;
         TLRPC.WebPage webPage = sendMessageParams.webPage;
         TLRPC.TL_messageMediaWebPage mediaWebPage = sendMessageParams.mediaWebPage;

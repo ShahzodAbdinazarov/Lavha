@@ -5194,6 +5194,30 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
             });
         }
+        // Svipe — "Send via Svipe": the text goes through our server only; Telegram never sees it.
+        if (containsSendMessage && audioToSendMessageObject == null && editingMessageObject == null && !isInScheduleMode()
+                && org.telegram.svipe.SvipeDirect.canSendTo(currentAccount, dialog_id)
+                && (parentFragment == null || parentFragment.messagePreviewParams == null
+                    || parentFragment.messagePreviewParams.forwardMessages == null
+                    || parentFragment.messagePreviewParams.forwardMessages.messages == null
+                    || parentFragment.messagePreviewParams.forwardMessages.messages.isEmpty())) {
+            options.add(R.drawable.msg_send, getString(R.string.SvipeDirectSend), () -> {
+                CharSequence[] text = new CharSequence[]{ AndroidUtilities.getTrimmedString(messageEditText.getTextToUse()) };
+                if (TextUtils.isEmpty(text[0])) {
+                    return;
+                }
+                ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(text, true);
+                org.telegram.svipe.SvipeDirect.send(currentAccount, dialog_id, text, entities, replyingMessageObject);
+                setFieldText("");
+                if (parentFragment != null) {
+                    parentFragment.hideFieldPanel(false);
+                }
+                if (messageSendPreview != null) {
+                    messageSendPreview.dismiss(false);
+                    messageSendPreview = null;
+                }
+            });
+        }
         options.setupSelectors();
         if (sendWhenOnlineButton != null) {
             TLRPC.User user = parentFragment == null ? null : parentFragment.getCurrentUser();

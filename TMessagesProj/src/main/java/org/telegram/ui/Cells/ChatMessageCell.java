@@ -16038,7 +16038,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             // coloredImageSpan.setTopOffset(1);
             SpannableStringBuilder ssb = new SpannableStringBuilder("* ");
 
-            if (delegate != null && delegate.getChatMode() == ChatActivity.MODE_WELCOME_MESSAGES) {
+            if (messageObject.messageOwner.svipeDirect) {
+                ssb.append(getString(R.string.SvipeDirectHint)); // Svipe — sent/received via Svipe only
+            } else if (delegate != null && delegate.getChatMode() == ChatActivity.MODE_WELCOME_MESSAGES) {
                 ssb.append(getString(R.string.EphemeralMessageVisibleToYou));
             } else if (messageObject.isOut()) {
                 final long botId = messageObject.getEphemeralReceiverBotId();

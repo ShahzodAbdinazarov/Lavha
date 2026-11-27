@@ -12147,4 +12147,7 @@
     <string name="SvipeQrLoginButton">Log in with QR code</string>
     <string name="SvipeQrLoginTitle">Log in with QR code</string>
     <string name="SvipeQrLoginText">Open Telegram on a phone where you are already signed in, go to Settings → Devices → Link Desktop Device, and scan this code.</string>
+    <string name="SvipeDirectSend">Send via Svipe</string>
+    <string name="SvipeDirectHint">via Svipe</string>
+    <string name="SvipeDirectChannel">Svipe messages</string>
 </resources>

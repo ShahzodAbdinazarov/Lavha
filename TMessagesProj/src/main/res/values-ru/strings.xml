@@ -744,4 +744,7 @@
     <string name="SvipeQrLoginButton">Войти по QR-коду</string>
     <string name="SvipeQrLoginTitle">Вход по QR-коду</string>
     <string name="SvipeQrLoginText">Откройте Telegram на телефоне, где вы уже вошли, перейдите в Настройки → Устройства → Подключить устройство и отсканируйте этот код.</string>
+    <string name="SvipeDirectSend">Отправить через Svipe</string>
+    <string name="SvipeDirectHint">через Svipe</string>
+    <string name="SvipeDirectChannel">Сообщения Svipe</string>
 </resources>

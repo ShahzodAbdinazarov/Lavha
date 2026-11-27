@@ -471,4 +471,7 @@
     <string name="SvipeQrLoginButton">QR kod bilan kirish</string>
     <string name="SvipeQrLoginTitle">QR kod bilan kirish</string>
     <string name="SvipeQrLoginText">Akkauntingiz ochiq turgan telefonda Telegram\'ni oching, Sozlamalar → Qurilmalar → Desktop qurilmani ulash bo\'limiga o\'ting va shu kodni skanerlang.</string>
+    <string name="SvipeDirectSend">Svipe orqali yuborish</string>
+    <string name="SvipeDirectHint">Svipe orqali</string>
+    <string name="SvipeDirectChannel">Svipe xabarlari</string>
 </resources>

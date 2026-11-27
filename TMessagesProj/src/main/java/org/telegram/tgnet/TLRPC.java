@@ -59378,6 +59378,8 @@ public class TLRPC {
         public boolean pinned;
         public boolean svipeDeleted;  // Svipe — transient: a deleted message re-injected inline (never serialized)
         public boolean svipeArchived; // Svipe — transient: reconstructed from the archive; block media re-download (R10)
+        public boolean svipeDirect;   // Svipe — transient: sent/received via Svipe only (SvipeDirect), Telegram never saw it
+        public String svipeDirectClientId; // Svipe — transient: SvipeDirect idempotency key of that message
         public MessageFwdHeader fwd_from;
         public long via_bot_id;
         public long via_business_bot_id;

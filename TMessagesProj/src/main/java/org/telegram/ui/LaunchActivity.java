@@ -7057,6 +7057,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     protected void onPause() {
         super.onPause();
         isResumed = false;
+        org.telegram.svipe.SvipeDirect.setAppResumed(false); // Svipe — slow background cadence
         // The app is leaving the foreground: nothing is being watched, so this is the one moment
         // when a batch of observations cannot get in anybody's way (SvipeObserved).
         try {
@@ -7389,6 +7390,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         super.onResume();
         WidgetMedia.onAppPaused(false);
         isResumed = true;
+        org.telegram.svipe.SvipeDirect.setAppResumed(true); // Svipe — poll "via Svipe" messages
         PipCoordinator.getInstance().onActivityResume(this);
         if (onResumeStaticCallback != null) {
             onResumeStaticCallback.run();

@@ -1,0 +1,602 @@
+package org.telegram.svipe;
+
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.text.TextUtils;
+import android.util.Base64;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.SQLite.SQLiteCursor;
+import org.telegram.SQLite.SQLiteDatabase;
+import org.telegram.SQLite.SQLitePreparedStatement;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.SerializedData;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.LaunchActivity;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Locale;
+
+/**
+ * "Send via Svipe" — 1:1 text messages that travel through OUR backend only ({@code /v1/direct}),
+ * never through Telegram. Phase 1 of the Telegram-independent transport: no WebSocket, the client polls.
+ *
+ * <p><b>How a message lives on the device.</b> Rows sit in our own {@code svipe_direct_messages} table
+ * (created lazily, so no Telegram DB-version step to collide with upstream). Each message is shown as a
+ * Telegram <i>ephemeral</i> message: its id carries the ephemeral bits, so the chat sorts it by date
+ * among real messages, never sends a read receipt for it, and draws the "*" hint row above it — which
+ * {@code ChatMessageCell} relabels "via Svipe" for these. The id is derived from the sender's
+ * {@code client_id}, so both participants (and every reinstall) give the same message the same id and
+ * replies between Svipe messages resolve on both sides.
+ *
+ * <p><b>Trust.</b> The body is the sender's serialized message, but only text, entities and a reply to
+ * another Svipe message are kept; sender, chat and date come from the server's columns.
+ */
+public class SvipeDirect {
+
+    static final int STATE_PENDING = 0;
+    static final int STATE_SENT = 1;
+    static final int STATE_DELETED = 2;
+
+    private static final String PREF_CURSOR = "svipe_direct_cursor";
+    private static final String CHANNEL_ID = "svipe_direct";
+
+    private static final long POLL_CHAT_MS = 4_000;        // the chat with this peer is on screen
+    private static final long POLL_FOREGROUND_MS = 20_000; // app open, other screen
+    private static final long POLL_BACKGROUND_MS = 60_000; // process alive in the background
+
+    private static final boolean[] tableReady = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final boolean[] syncing = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+    private static final boolean[] syncAgain = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+
+    private static volatile long openDialogId;
+    private static volatile boolean appResumed;
+    private static boolean loopStarted;
+
+    // ---- pure helpers (JVM-testable) ----
+
+    /** A fresh 128-bit idempotency key, 32 lowercase hex chars (the server's format). */
+    static String newClientId() {
+        byte[] b = new byte[16];
+        new SecureRandom().nextBytes(b);
+        StringBuilder sb = new StringBuilder(32);
+        for (byte x : b) {
+            sb.append(Character.forDigit((x >> 4) & 0xF, 16)).append(Character.forDigit(x & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    /** The 28-bit body of the ephemeral id both sides derive from the client id; never 0. */
+    static int midBody(String clientId) {
+        int v = (int) (Long.parseLong(clientId.substring(0, 7), 16) & 0x0FFFFFFFL);
+        return v == 0 ? 1 : v;
+    }
+
+    static int localMid(String clientId) {
+        return MessageObject.ephemeralMessageIdPack(midBody(clientId));
+    }
+
+    // ---- who can be written to ----
+
+    /** Private chats with a real person only: no bots, not Saved Messages, not service/deleted accounts. */
+    public static boolean canSendTo(int account, long dialogId) {
+        if (dialogId <= 0) {
+            return false;
+        }
+        TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
+        return user != null && !user.bot && !UserObject.isUserSelf(user) && !UserObject.isDeleted(user)
+                && !UserObject.isService(user.id);
+    }
+
+    public static boolean isDirect(MessageObject m) {
+        return m != null && m.messageOwner != null && m.messageOwner.svipeDirect;
+    }
+
+    // ---- sending ----
+
+    /**
+     * Send {@code text} to {@code dialogId} through Svipe. The message appears in the chat at once
+     * (pending in the local outbox) and is delivered by the next sync tick, which retries until the
+     * server answers — the server de-duplicates by client id.
+     */
+    public static void send(int account, long dialogId, CharSequence[] text, ArrayList<TLRPC.MessageEntity> entities,
+                            MessageObject replyTo) {
+        if (!canSendTo(account, dialogId) || text == null || text.length == 0 || TextUtils.isEmpty(text[0])) {
+            return;
+        }
+        final String clientId = newClientId();
+        final long me = UserConfig.getInstance(account).getClientUserId();
+        int replyMid = replyTo != null && isDirect(replyTo) ? replyTo.getId() : 0;
+        TLRPC.TL_message msg = build(localMid(clientId), me, dialogId, true,
+                ConnectionsManager.getInstance(account).getCurrentTime(), text[0].toString(), entities, replyMid);
+        msg.svipeDirectClientId = clientId;
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            try {
+                ensureTable(account, storage.getDatabase());
+                upsert(storage.getDatabase(), dialogId, clientId, msg, STATE_PENDING);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                ArrayList<MessageObject> objs = new ArrayList<>();
+                objs.add(new MessageObject(account, msg, true, true));
+                NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, objs, false, 0);
+                syncNow(account);
+            });
+        });
+    }
+
+    /**
+     * Delete a Svipe message. My own: withdrawn for both sides on the server (the peer's next poll removes
+     * it). The peer's: removed from this device only.
+     */
+    public static void delete(int account, long dialogId, MessageObject m) {
+        final String clientId = m.messageOwner.svipeDirectClientId;
+        final ArrayList<Integer> ids = new ArrayList<>();
+        ids.add(m.getId());
+        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.messagesDeleted, ids, 0L, false, false, false, 0);
+        if (clientId == null) {
+            return;
+        }
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            try {
+                ensureTable(account, storage.getDatabase());
+                storage.getDatabase().executeFast(String.format(Locale.US,
+                        "UPDATE svipe_direct_messages SET state = %d, data = NULL WHERE uid = %d AND client_id = '%s'",
+                        STATE_DELETED, dialogId, clientId)).stepThis().dispose();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+        if (m.isOut()) {
+            SvipeAuth.ensureToken(account, token -> {
+                if (token != null) {
+                    SvipeApi.delete("/v1/direct/messages/" + clientId, token, (r, code, err) -> {});
+                }
+            });
+        }
+    }
+
+    // ---- showing in the chat (called from MessagesStorage.getMessagesInternal, storage thread) ----
+
+    /**
+     * Add this chat's Svipe messages to a page loaded from the local cache: those dated inside the page,
+     * plus the newer ones when the page is the newest one (and all of them when the chat has no cached
+     * Telegram message at all). Best-effort: any failure leaves the page as it was.
+     */
+    public static int mergeInto(int account, SQLiteDatabase db, long dialogId, ArrayList<TLRPC.Message> page) {
+        if (dialogId <= 0) {
+            return 0;
+        }
+        try {
+            ensureTable(account, db);
+            int minDate = Integer.MAX_VALUE, maxDate = 0, maxMid = 0;
+            for (int a = 0; a < page.size(); a++) {
+                TLRPC.Message m = page.get(a);
+                if (m.id > 0 && !MessageObject.isEphemeralMessageId(m.id)) {
+                    minDate = Math.min(minDate, m.date);
+                    maxDate = Math.max(maxDate, m.date);
+                    maxMid = Math.max(maxMid, m.id);
+                }
+            }
+            String where;
+            if (maxMid == 0) {
+                where = "";
+            } else {
+                boolean newest;
+                SQLiteCursor c = db.queryFinalized(String.format(Locale.US,
+                        "SELECT 1 FROM messages_v2 WHERE uid = %d AND mid > %d LIMIT 1", dialogId, maxMid));
+                newest = !c.next();
+                c.dispose();
+                where = newest
+                        ? String.format(Locale.US, " AND date >= %d", minDate)
+                        : String.format(Locale.US, " AND date >= %d AND date <= %d", minDate, maxDate);
+            }
+            int added = 0;
+            SQLiteCursor c = db.queryFinalized(String.format(Locale.US,
+                    "SELECT data, client_id FROM svipe_direct_messages WHERE uid = %d AND state != %d%s ORDER BY date DESC LIMIT 500",
+                    dialogId, STATE_DELETED, where));
+            while (c.next()) {
+                TLRPC.Message m = c.tlObjectValue(0, TLRPC.Message::TLdeserialize, false);
+                if (m != null) {
+                    m.svipeDirect = true;
+                    m.svipeDirectClientId = c.stringValue(1);
+                    m.dialog_id = dialogId;
+                    page.add(m);
+                    added++;
+                }
+            }
+            c.dispose();
+            return added;
+        } catch (Exception e) {
+            FileLog.e(e);
+            return 0;
+        }
+    }
+
+    // ---- polling ----
+
+    /** LaunchActivity resumed/paused: switches the poll cadence (and starts the loop once). */
+    public static void setAppResumed(boolean resumed) {
+        appResumed = resumed;
+        if (resumed) {
+            startLoop();
+            syncNow(UserConfig.selectedAccount);
+        }
+    }
+
+    /** A chat became visible ({@code dialogId}) or went away (0): poll fast while it is on screen. */
+    public static void setOpenChat(int account, long dialogId) {
+        openDialogId = dialogId > 0 ? dialogId : 0;
+        if (openDialogId != 0) {
+            syncNow(account);
+        }
+    }
+
+    public static void clearOpenChat(long dialogId) {
+        if (openDialogId == dialogId) {
+            openDialogId = 0;
+        }
+    }
+
+    private static void startLoop() {
+        if (loopStarted) {
+            return;
+        }
+        loopStarted = true;
+        AndroidUtilities.runOnUIThread(SvipeDirect::tick, POLL_FOREGROUND_MS);
+    }
+
+    private static void tick() {
+        syncNow(UserConfig.selectedAccount);
+        long delay = !appResumed ? POLL_BACKGROUND_MS : openDialogId != 0 ? POLL_CHAT_MS : POLL_FOREGROUND_MS;
+        AndroidUtilities.runOnUIThread(SvipeDirect::tick, delay);
+    }
+
+    /** Flush the outbox, then fetch updates until caught up. Single-flight per account. */
+    public static void syncNow(int account) {
+        if (account < 0 || account >= UserConfig.MAX_ACCOUNT_COUNT || !UserConfig.getInstance(account).isClientActivated()) {
+            return;
+        }
+        synchronized (syncing) {
+            if (syncing[account]) {
+                syncAgain[account] = true;
+                return;
+            }
+            syncing[account] = true;
+            syncAgain[account] = false;
+        }
+        SvipeAuth.ensureToken(account, token -> {
+            if (token == null) {
+                finishSync(account);
+                return;
+            }
+            flushOutbox(account, token, () -> fetchUpdates(account, token));
+        });
+    }
+
+    private static void finishSync(int account) {
+        boolean again;
+        synchronized (syncing) {
+            syncing[account] = false;
+            again = syncAgain[account];
+            syncAgain[account] = false;
+        }
+        if (again) {
+            AndroidUtilities.runOnUIThread(() -> syncNow(account), 500);
+        }
+    }
+
+    private static final class Pending {
+        long dialogId;
+        String clientId;
+        byte[] body;
+    }
+
+    private static void flushOutbox(int account, String token, Runnable next) {
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            final ArrayList<Pending> pending = new ArrayList<>();
+            try {
+                ensureTable(account, storage.getDatabase());
+                SQLiteCursor c = storage.getDatabase().queryFinalized(String.format(Locale.US,
+                        "SELECT uid, client_id, data FROM svipe_direct_messages WHERE state = %d ORDER BY date LIMIT 50", STATE_PENDING));
+                while (c.next()) {
+                    Pending p = new Pending();
+                    p.dialogId = c.longValue(0);
+                    p.clientId = c.stringValue(1);
+                    p.body = c.byteArrayValue(2);
+                    if (p.body != null) {
+                        pending.add(p);
+                    }
+                }
+                c.dispose();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            AndroidUtilities.runOnUIThread(() -> sendNext(account, token, pending, 0, next));
+        });
+    }
+
+    private static void sendNext(int account, String token, ArrayList<Pending> pending, int i, Runnable next) {
+        if (i >= pending.size()) {
+            next.run();
+            return;
+        }
+        Pending p = pending.get(i);
+        try {
+            JSONObject body = new JSONObject();
+            body.put("peer_tg_id", p.dialogId);
+            body.put("client_id", p.clientId);
+            body.put("body_b64", Base64.encodeToString(p.body, Base64.NO_WRAP));
+            SvipeApi.post("/v1/direct/send", body, token, (r, code, err) -> {
+                if (code == 200) {
+                    setState(account, p.dialogId, p.clientId, STATE_SENT);
+                } else if (code == 400 || code == 413) {
+                    // The server will never take it: stop retrying, keep it visible on this device only.
+                    FileLog.d("svipe-direct: dropped from outbox, http " + code);
+                    setState(account, p.dialogId, p.clientId, STATE_SENT);
+                } else {
+                    next.run(); // offline / 429 / 5xx: keep the order, retry the rest next tick
+                    return;
+                }
+                sendNext(account, token, pending, i + 1, next);
+            });
+        } catch (Exception e) {
+            FileLog.e(e);
+            sendNext(account, token, pending, i + 1, next);
+        }
+    }
+
+    private static void setState(int account, long dialogId, String clientId, int state) {
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            try {
+                storage.getDatabase().executeFast(String.format(Locale.US,
+                        "UPDATE svipe_direct_messages SET state = %d WHERE uid = %d AND client_id = '%s' AND state != %d",
+                        state, dialogId, clientId, STATE_DELETED)).stepThis().dispose();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
+    private static void fetchUpdates(int account, String token) {
+        final SharedPreferences prefs = MessagesController.getMainSettings(account);
+        final long after = prefs.getLong(PREF_CURSOR, 0);
+        SvipeApi.get("/v1/direct/updates?after=" + after + "&limit=200", token, (r, code, err) -> {
+            if (code != 200 || r == null) {
+                finishSync(account);
+                return;
+            }
+            final JSONArray items = r.optJSONArray("items");
+            final long nextCursor = r.optLong("next", after);
+            final boolean more = r.optBoolean("more", false);
+            final MessagesStorage storage = MessagesStorage.getInstance(account);
+            storage.getStorageQueue().postRunnable(() -> {
+                applyUpdates(account, storage, items);
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (nextCursor > after) {
+                        prefs.edit().putLong(PREF_CURSOR, nextCursor).apply();
+                    }
+                    if (more) {
+                        fetchUpdates(account, token);
+                    } else {
+                        finishSync(account);
+                    }
+                });
+            });
+        });
+    }
+
+    /** Storage thread. Stores new messages, confirms my sent ones, removes withdrawn ones; then tells the UI. */
+    private static void applyUpdates(int account, MessagesStorage storage, JSONArray items) {
+        if (items == null || items.length() == 0) {
+            return;
+        }
+        final long me = UserConfig.getInstance(account).getClientUserId();
+        final ArrayList<TLRPC.Message> added = new ArrayList<>();
+        final ArrayList<Integer> removed = new ArrayList<>();
+        try {
+            SQLiteDatabase db = storage.getDatabase();
+            ensureTable(account, db);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject it = items.getJSONObject(i);
+                String clientId = it.optString("client_id", "");
+                long from = it.optLong("from"), to = it.optLong("to");
+                if (!clientId.matches("^[0-9a-f]{32}$") || (from != me && to != me)) {
+                    continue;
+                }
+                boolean out = from == me;
+                long dialogId = out ? to : from;
+                int existing = -1;
+                SQLiteCursor c = db.queryFinalized(String.format(Locale.US,
+                        "SELECT state FROM svipe_direct_messages WHERE uid = %d AND client_id = '%s'", dialogId, clientId));
+                if (c.next()) {
+                    existing = c.intValue(0);
+                }
+                c.dispose();
+
+                if (it.optBoolean("deleted", false)) {
+                    if (existing != STATE_DELETED) {
+                        db.executeFast(String.format(Locale.US,
+                                "REPLACE INTO svipe_direct_messages(uid, client_id, mid, date, out, state, data) VALUES(%d, '%s', %d, %d, %d, %d, NULL)",
+                                dialogId, clientId, localMid(clientId), it.optInt("date"), out ? 1 : 0, STATE_DELETED)).stepThis().dispose();
+                        if (existing >= 0) {
+                            removed.add(localMid(clientId));
+                        }
+                    }
+                    continue;
+                }
+                if (existing == STATE_PENDING) {
+                    db.executeFast(String.format(Locale.US,
+                            "UPDATE svipe_direct_messages SET state = %d WHERE uid = %d AND client_id = '%s'",
+                            STATE_SENT, dialogId, clientId)).stepThis().dispose();
+                    continue;
+                }
+                if (existing >= 0) {
+                    continue; // already have it (or I deleted it here)
+                }
+                TLRPC.Message parsed = decode(it.optString("body_b64", ""));
+                if (parsed == null || TextUtils.isEmpty(parsed.message)) {
+                    continue;
+                }
+                int replyMid = parsed.reply_to != null && MessageObject.isEphemeralMessageId(parsed.reply_to.reply_to_msg_id)
+                        ? parsed.reply_to.reply_to_msg_id : 0;
+                TLRPC.TL_message msg = build(localMid(clientId), from, dialogId, out, it.optInt("date"),
+                        parsed.message, parsed.entities, replyMid);
+                msg.svipeDirectClientId = clientId;
+                upsert(db, dialogId, clientId, msg, STATE_SENT);
+                added.add(msg);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        if (added.isEmpty() && removed.isEmpty()) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            NotificationCenter nc = NotificationCenter.getInstance(account);
+            if (!removed.isEmpty()) {
+                nc.postNotificationName(NotificationCenter.messagesDeleted, removed, 0L, false, false, false, 0);
+            }
+            for (TLRPC.Message m : added) {
+                ArrayList<MessageObject> objs = new ArrayList<>();
+                MessageObject mo = new MessageObject(account, m, true, true);
+                objs.add(mo);
+                nc.postNotificationName(NotificationCenter.didReceiveNewMessages, m.dialog_id, objs, false, 0);
+                if (!m.out && !(appResumed && openDialogId == m.dialog_id)) {
+                    notifyIncoming(account, m);
+                }
+            }
+        });
+    }
+
+    // ---- message construction / storage ----
+
+    static TLRPC.TL_message build(int mid, long fromId, long dialogId, boolean out, int date, String text,
+                                  ArrayList<TLRPC.MessageEntity> entities, int replyMid) {
+        TLRPC.TL_message m = new TLRPC.TL_message();
+        m.id = mid;
+        m.out = out;
+        m.unread = false;
+        m.date = date;
+        m.message = text;
+        m.dialog_id = dialogId;
+        m.peer_id = new TLRPC.TL_peerUser();
+        m.peer_id.user_id = dialogId;
+        m.from_id = new TLRPC.TL_peerUser();
+        m.from_id.user_id = fromId;
+        m.flags |= TLObject.FLAG_8;
+        if (entities != null && !entities.isEmpty()) {
+            m.entities = new ArrayList<>(entities);
+            m.flags |= TLObject.FLAG_7;
+        }
+        if (replyMid != 0) {
+            TLRPC.TL_messageReplyHeader r = new TLRPC.TL_messageReplyHeader();
+            r.flags |= 16;
+            r.reply_to_msg_id = replyMid;
+            m.reply_to = r;
+            m.flags |= TLObject.FLAG_3;
+        }
+        m.svipeDirect = true;
+        return m;
+    }
+
+    private static TLRPC.Message decode(String b64) {
+        try {
+            byte[] raw = Base64.decode(b64, Base64.DEFAULT);
+            SerializedData data = new SerializedData(raw);
+            TLRPC.Message m = TLRPC.Message.TLdeserialize(data, data.readInt32(false), false);
+            data.cleanup();
+            return m;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    private static void upsert(SQLiteDatabase db, long dialogId, String clientId, TLRPC.Message msg, int state) throws Exception {
+        SQLitePreparedStatement st = db.executeFast("REPLACE INTO svipe_direct_messages(uid, client_id, mid, date, out, state, data) VALUES(?, ?, ?, ?, ?, ?, ?)");
+        st.requery();
+        st.bindLong(1, dialogId);
+        st.bindString(2, clientId);
+        st.bindInteger(3, msg.id);
+        st.bindInteger(4, msg.date);
+        st.bindInteger(5, msg.out ? 1 : 0);
+        st.bindInteger(6, state);
+        st.bindTlObject(7, msg);
+        st.step();
+        st.dispose();
+    }
+
+    private static void ensureTable(int account, SQLiteDatabase db) throws Exception {
+        if (tableReady[account]) {
+            return;
+        }
+        db.executeFast("CREATE TABLE IF NOT EXISTS svipe_direct_messages(uid INTEGER, client_id TEXT, mid INTEGER, date INTEGER, out INTEGER, state INTEGER, data BLOB, PRIMARY KEY(uid, client_id));").stepThis().dispose();
+        db.executeFast("CREATE INDEX IF NOT EXISTS svipe_direct_messages_uid_date_idx ON svipe_direct_messages(uid, date);").stepThis().dispose();
+        db.executeFast("CREATE INDEX IF NOT EXISTS svipe_direct_messages_state_idx ON svipe_direct_messages(state);").stepThis().dispose();
+        tableReady[account] = true;
+    }
+
+    // ---- notification (the chat is not on screen) ----
+
+    private static void notifyIncoming(int account, TLRPC.Message m) {
+        try {
+            Context ctx = ApplicationLoader.applicationContext;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                            LocaleController.getString(R.string.SvipeDirectChannel), NotificationManager.IMPORTANCE_HIGH));
+                }
+            }
+            TLRPC.User user = MessagesController.getInstance(account).getUser(m.dialog_id);
+            String title = user != null ? UserObject.getUserName(user) : "Svipe";
+            Intent intent = new Intent(ctx, LaunchActivity.class);
+            intent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            intent.putExtra("userId", m.dialog_id);
+            intent.putExtra("currentAccount", account);
+            PendingIntent pi = PendingIntent.getActivity(ctx, (int) m.dialog_id, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.notification)
+                    .setContentTitle(title)
+                    .setContentText(m.message)
+                    .setSubText(LocaleController.getString(R.string.SvipeDirectHint))
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(m.message))
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(pi);
+            NotificationManagerCompat.from(ctx).notify("svipe_direct", (int) m.dialog_id, b.build());
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+}
