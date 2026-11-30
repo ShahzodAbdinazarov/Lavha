@@ -1738,6 +1738,13 @@ public class DatabaseMigrationHelper {
             database.executeFast("PRAGMA user_version = 182").stepThis().dispose();
             version = 182;
         }
+        // Upstream 13.3 numbers this step 181 -> 182; our 181 -> 182 is the widget repair above, and
+        // installed Svipe builds sit at 182 — so it runs here as 182 -> 183.
+        if (version == 182) {
+            database.executeFast("CREATE TABLE IF NOT EXISTS onchain_offer_intents(slug TEXT, amount INTEGER, duration INTEGER, random_id INTEGER, used_at INTEGER, PRIMARY KEY(slug, amount, duration));").stepThis().dispose();
+            database.executeFast("PRAGMA user_version = 183").stepThis().dispose();
+            version = 183;
+        }
 
         return version;
     }
