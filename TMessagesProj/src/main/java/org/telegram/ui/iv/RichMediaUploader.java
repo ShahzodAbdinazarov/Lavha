@@ -119,6 +119,10 @@ public class RichMediaUploader implements NotificationCenter.NotificationCenterD
             beginUpload(path);
             return;
         }
+        if (isDocument && org.telegram.svipe.SvipeApkPolicy.blocksEdit(audioDocument, path)) {
+            finishWithError(); // Svipe — "APK files only via Svipe": never uploaded to Telegram
+            return;
+        }
         if (isDocument) {
             Utilities.globalQueue.postRunnable(() -> {
                 documentThumbPath = generateDocumentThumb();

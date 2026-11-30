@@ -4064,6 +4064,28 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                 }
                 messageSendPreview.setStars(amount);
             }
+            // Svipe — "Send via Svipe" for picked files: the bytes go through our server only, never Telegram.
+            if (editingMessageObject == null && currentAttachLayout == documentLayout && chatActivity != null
+                    && !chatActivity.isInScheduleMode()
+                    && !documentLayout.selectedFilesOrder.isEmpty()
+                    && documentLayout.getSelectedItemsCount() == documentLayout.selectedFilesOrder.size()
+                    && org.telegram.svipe.SvipeDirect.canSendTo(currentAccount, dialogId)) {
+                final ChatActivity svipeChat = chatActivity;
+                final long svipeDialogId = dialogId;
+                options.add(R.drawable.msg_send, getString(R.string.SvipeDirectSend), () -> {
+                    CharSequence[] caption = new CharSequence[]{ getCommentView().getText() };
+                    ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(caption, true);
+                    org.telegram.svipe.SvipeDirect.sendFiles(currentAccount, svipeDialogId, new ArrayList<>(documentLayout.selectedFilesOrder),
+                            null, caption[0], entities, svipeChat.getReplyMessage());
+                    svipeChat.hideFieldPanel(false);
+                    getCommentView().setText("");
+                    if (messageSendPreview != null) {
+                        messageSendPreview.dismiss(false);
+                        messageSendPreview = null;
+                    }
+                    dismiss(true);
+                });
+            }
             options.setupSelectors();
             messageSendPreview.setItemOptions(options);
 

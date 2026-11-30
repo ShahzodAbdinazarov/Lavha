@@ -3601,6 +3601,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         }
         DialogsActivity fragment = new DialogsActivity(args);
         fragment.setDelegate(this);
+        fragment.svipeShareFiles = documentsPathsArray != null || documentsUrisArray != null
+                || videoPath != null || photoPathsArray != null && !photoPathsArray.isEmpty(); // Svipe
         if (videoPath != null || photoPathsArray != null && !photoPathsArray.isEmpty()) {
             final ArrayList<MediaController.PhotoEntry> shareEntries = new ArrayList<>();
             if (photoPathsArray != null && !photoPathsArray.isEmpty()) {
@@ -6596,6 +6598,12 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                 }
                 fragment = new ChatActivity(args);
                 ForumUtilities.applyTopic(fragment, dids.get(0));
+                if (dialogsFragment != null && dialogsFragment.svipeDirectSend) {
+                    // Svipe — "Send via Svipe" from the share sheet: every shared file goes through our
+                    // server; the normal flow below then only opens the chat.
+                    svipeSendShared(account, did, message);
+                    message = null;
+                }
             } else {
                 fragment = null;
             }
@@ -6672,7 +6680,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
                     sendingText = message;
                     message = null;
                 }
-                final boolean hasSharedMediaEntries = dialogsFragment != null && dialogsFragment.hasSharedMediaEntries();
+                final boolean hasSharedMediaEntries = dialogsFragment != null && dialogsFragment.hasSharedMediaEntries() && !dialogsFragment.svipeDirectSend;
                 if (hasSharedMediaEntries) {
                     final ArrayList<MediaController.PhotoEntry> sharedEntries = dialogsFragment.getSharedMediaEntries();
                     photoPathsArray = buildSendingInfosFromEntries(sharedEntries);
@@ -6825,6 +6833,46 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
         contactsToSendUri = null;
         exportingChatUri = null;
         return true;
+    }
+
+    /** Svipe — hand the pending share (files + caption) to SvipeDirect and clear it. */
+    private void svipeSendShared(int account, long did, CharSequence message) {
+        final ArrayList<String> paths = new ArrayList<>();
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (documentsPathsArray != null) {
+            for (int i = 0; i < documentsPathsArray.size(); i++) {
+                String p = documentsPathsArray.get(i);
+                File f = p == null ? null : new File(p);
+                if (f != null && f.canRead()) {
+                    paths.add(p);
+                } else if (documentsOriginalPathsArray != null && i < documentsOriginalPathsArray.size() && documentsOriginalPathsArray.get(i) != null) {
+                    uris.add(Uri.parse(documentsOriginalPathsArray.get(i)));
+                }
+            }
+        }
+        if (documentsUrisArray != null) {
+            uris.addAll(documentsUrisArray);
+        }
+        if (photoPathsArray != null) {
+            for (SendMessagesHelper.SendingMediaInfo info : photoPathsArray) {
+                if (info.path != null) {
+                    paths.add(info.path);
+                } else if (info.uri != null) {
+                    uris.add(info.uri);
+                }
+            }
+        }
+        if (videoPath != null) {
+            paths.add(videoPath);
+        }
+        CharSequence caption = !TextUtils.isEmpty(message) ? message : sendingText;
+        org.telegram.svipe.SvipeDirect.sendFiles(account, did, paths, uris, caption, null, null);
+        documentsPathsArray = null;
+        documentsOriginalPathsArray = null;
+        documentsUrisArray = null;
+        photoPathsArray = null;
+        videoPath = null;
+        sendingText = null;
     }
 
     private static void sendShareText(AccountInstance accountInstance, DialogsActivity dialogsFragment, CharSequence text, long dialogId, MessageObject replyToMsg, long topicId, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {

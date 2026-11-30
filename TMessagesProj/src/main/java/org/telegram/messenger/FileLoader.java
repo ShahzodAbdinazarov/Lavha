@@ -589,6 +589,10 @@ public class FileLoader extends BaseController {
     }
 
     private void cancelLoadFile(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, final TLRPC.FileLocation location, final String locationExt, String name, boolean deleteFile) {
+        if (org.telegram.svipe.SvipeDirectFiles.isSvipeDocument(document)) { // Svipe — our own download
+            org.telegram.svipe.SvipeDirectFiles.cancelDownload(document);
+            return;
+        }
         if (location == null && document == null && webDocument == null && secureDocument == null && TextUtils.isEmpty(name)) {
             return;
         }
@@ -742,7 +746,7 @@ public class FileLoader extends BaseController {
     }
 
     public boolean isLoadingFile(final String fileName) {
-        return fileName != null && loadOperationPathsUI.containsKey(fileName);
+        return fileName != null && (loadOperationPathsUI.containsKey(fileName) || org.telegram.svipe.SvipeDirectFiles.isDownloading(fileName)); // Svipe
     }
 
     public float getBufferedProgressFromPosition(final float position, final String fileName) {
@@ -820,6 +824,12 @@ public class FileLoader extends BaseController {
 
 
     private FileLoadOperation loadFileInternal(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, TLRPC.TL_fileLocationToBeDeprecated location, final ImageLocation imageLocation, Object parentObject, final String locationExt, final long locationSize, int priority, FileLoadOperationStream stream, final long streamOffset, boolean streamPriority, final int cacheType) {
+        // Svipe — a file sent via Svipe is not on Telegram's servers: fetch it from ours instead.
+        final TLRPC.Document svipeDoc = document != null ? document : imageLocation != null ? imageLocation.document : null;
+        if (org.telegram.svipe.SvipeDirectFiles.isSvipeDocument(svipeDoc)) {
+            org.telegram.svipe.SvipeDirectFiles.requestDownload(currentAccount, svipeDoc);
+            return null;
+        }
         String fileName;
         if (location != null) {
             fileName = getAttachFileName(location, locationExt);

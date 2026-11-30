@@ -44,6 +44,7 @@ public class SvipeSettingsActivity extends BaseFragment {
     private int backgroundPlayRow;
     private int numberHistoryRow;
     private int blockedChannelsRow;
+    private int apkViaSvipeRow;
     private int bottomShadowRow;
     private int rowCount;
 
@@ -58,6 +59,7 @@ public class SvipeSettingsActivity extends BaseFragment {
         backgroundPlayRow = rowCount++;
         numberHistoryRow = rowCount++;
         blockedChannelsRow = rowCount++;
+        apkViaSvipeRow = rowCount++;
         bottomShadowRow = rowCount++;
     }
 
@@ -119,6 +121,11 @@ public class SvipeSettingsActivity extends BaseFragment {
             presentFragment(new SvipeNumberHistoryActivity());
         } else if (position == blockedChannelsRow) {
             presentFragment(new SvipeBlockedChannelsActivity());
+        } else if (position == apkViaSvipeRow) {
+            SvipeApkPolicy.setEnabled(!SvipeApkPolicy.isEnabled());
+            if (adapter != null) {
+                adapter.notifyItemChanged(apkViaSvipeRow);
+            }
         }
     }
 
@@ -144,7 +151,7 @@ public class SvipeSettingsActivity extends BaseFragment {
             int position = holder.getAdapterPosition();
             return position == avatarRow || position == msgSyncRow || position == recentActionsRow || position == musicHistoryRow
                     || position == reelsHistoryRow || position == backgroundPlayRow
-                    || position == numberHistoryRow || position == blockedChannelsRow;
+                    || position == numberHistoryRow || position == blockedChannelsRow || position == apkViaSvipeRow;
         }
 
         @Override
@@ -157,7 +164,7 @@ public class SvipeSettingsActivity extends BaseFragment {
             if (position == groupShadowRow || position == bottomShadowRow) {
                 return 1;
             }
-            return position == backgroundPlayRow ? 2 : 0;
+            return position == backgroundPlayRow || position == apkViaSvipeRow ? 2 : 0;
         }
 
         @Override
@@ -179,6 +186,13 @@ public class SvipeSettingsActivity extends BaseFragment {
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (holder.getItemViewType() == 2 && position == apkViaSvipeRow) {
+                ((org.telegram.ui.Cells.TextCheckCell) holder.itemView).setTextAndValueAndCheck(
+                        LocaleController.getString(R.string.SvipeApkOnlyViaSvipe),
+                        LocaleController.getString(R.string.SvipeApkOnlyViaSvipeInfo),
+                        SvipeApkPolicy.isEnabled(), true, false);
+                return;
+            }
             if (holder.getItemViewType() == 2) {
                 ((org.telegram.ui.Cells.TextCheckCell) holder.itemView).setTextAndValueAndCheck(
                         LocaleController.getString(R.string.SvipeVideoBackgroundPlay),
@@ -205,7 +219,7 @@ public class SvipeSettingsActivity extends BaseFragment {
             } else if (position == numberHistoryRow) {
                 cell.setText(LocaleController.getString(R.string.SvipeNumberHistory), true);
             } else if (position == blockedChannelsRow) {
-                cell.setText(LocaleController.getString(R.string.SvipeBlockedChannels), false);
+                cell.setText(LocaleController.getString(R.string.SvipeBlockedChannels), true);
             }
         }
     }

@@ -19,6 +19,7 @@ import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLiteDatabase;
 import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
@@ -101,12 +102,31 @@ public class SvipeDirect {
 
     /** Private chats with a real person only: no bots, not Saved Messages, not service/deleted accounts. */
     public static boolean canSendTo(int account, long dialogId) {
-        if (dialogId <= 0) {
+        if (dialogId < 0) {
+            // Groups (any) and channels where I can post. The audience is my view of the member list.
+            TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+            if (chat == null || ChatObject.isNotInChat(chat) || ChatObject.isMonoForum(chat)) {
+                return false;
+            }
+            return !ChatObject.isChannel(chat) || chat.megagroup || ChatObject.canPost(chat);
+        }
+        if (dialogId == 0) {
             return false;
         }
         TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
         return user != null && !user.bot && !UserObject.isUserSelf(user) && !UserObject.isDeleted(user)
                 && !UserObject.isService(user.id);
+    }
+
+    /** Telegram's dialog id of a chat -> the Bot-API style id the server stores (-chat / -(1e12 + channel)). */
+    static long botApiChatId(int account, long dialogId) {
+        TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+        return chat != null && !ChatObject.isChannel(chat) ? dialogId : -(1_000_000_000_000L - dialogId);
+    }
+
+    /** The reverse of {@link #botApiChatId}. */
+    static long dialogFromBotApi(long chatId) {
+        return chatId <= -1_000_000_000_000L ? -(-chatId - 1_000_000_000_000L) : chatId;
     }
 
     public static boolean isDirect(MessageObject m) {
@@ -128,10 +148,79 @@ public class SvipeDirect {
         final String clientId = newClientId();
         final long me = UserConfig.getInstance(account).getClientUserId();
         int replyMid = replyTo != null && isDirect(replyTo) ? replyTo.getId() : 0;
-        TLRPC.TL_message msg = build(localMid(clientId), me, dialogId, true,
+        TLRPC.TL_message msg = build(account, localMid(clientId), me, dialogId, true,
                 ConnectionsManager.getInstance(account).getCurrentTime(), text[0].toString(), entities, replyMid, null);
         msg.svipeDirectClientId = clientId;
         enqueue(account, dialogId, clientId, msg);
+    }
+
+    /**
+     * Send files to {@code dialogId} through Svipe (never Telegram). Each file becomes its own message;
+     * {@code caption} goes on the first one. The messages appear once the file is hashed (a Uri is copied
+     * first), then upload in the background and are delivered when their bytes are on the server.
+     */
+    public static void sendFiles(int account, long dialogId, ArrayList<String> paths, ArrayList<android.net.Uri> uris,
+                                 CharSequence caption, ArrayList<TLRPC.MessageEntity> entities, MessageObject replyTo) {
+        ArrayList<SvipeDirectFiles.Source> sources = new ArrayList<>();
+        if (paths != null) {
+            for (String p : paths) {
+                if (!TextUtils.isEmpty(p)) {
+                    sources.add(SvipeDirectFiles.Source.of(p, null));
+                }
+            }
+        }
+        if (uris != null) {
+            for (android.net.Uri u : uris) {
+                if (u != null) {
+                    sources.add(SvipeDirectFiles.Source.of(null, u));
+                }
+            }
+        }
+        int replyMid = replyTo != null && isDirect(replyTo) ? replyTo.getId() : 0;
+        sendSources(account, dialogId, sources, caption == null ? "" : caption.toString(), entities, replyMid, null);
+    }
+
+    static void sendSources(int account, long dialogId, ArrayList<SvipeDirectFiles.Source> sources, String caption,
+                            ArrayList<TLRPC.MessageEntity> entities, int replyMid, TLRPC.MessageFwdHeader fwd) {
+        if (!canSendTo(account, dialogId) || sources.isEmpty()) {
+            return;
+        }
+        final boolean[] first = {true};
+        SvipeDirectFiles.prepare(sources, (meta, file) -> {
+            final String clientId = newClientId();
+            final long me = UserConfig.getInstance(account).getClientUserId();
+            String text = first[0] ? caption : "";
+            ArrayList<TLRPC.MessageEntity> ents = first[0] ? entities : null;
+            first[0] = false;
+            TLRPC.TL_message msg = build(account, localMid(clientId), me, dialogId, true,
+                    ConnectionsManager.getInstance(account).getCurrentTime(), text, ents, replyMid, fwd);
+            msg.svipeDirectClientId = clientId;
+            SvipeDirectFiles.attach(msg, meta);
+            msg.attachPath = file.getAbsolutePath();
+            SvipeDirectFiles.markUploadPending(clientId);
+            enqueue(account, dialogId, clientId, msg, meta, file.getAbsolutePath());
+            if (SvipeApkGuard.isApk(msg.media.document)) {
+                SvipeApkGuard.onFileLoaded(account, msg.media.document, file, null);
+            }
+        });
+    }
+
+    /** Remove a message of mine the server will never take (file refused): this device only. */
+    static void dropLocal(int account, long dialogId, String clientId) {
+        final ArrayList<Integer> ids = new ArrayList<>();
+        ids.add(localMid(clientId));
+        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(account)
+                .postNotificationName(NotificationCenter.messagesDeleted, ids, 0L, false, false, false, 0));
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            try {
+                storage.getDatabase().executeFast(String.format(Locale.US,
+                        "UPDATE svipe_direct_messages SET state = %d, data = NULL WHERE uid = %d AND client_id = '%s'",
+                        STATE_DELETED, dialogId, clientId)).stepThis().dispose();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
     }
 
     /** True if any of {@code messages} travelled via Svipe — a forward of it must not reach Telegram. */
@@ -171,7 +260,8 @@ public class SvipeDirect {
         final int now = ConnectionsManager.getInstance(account).getCurrentTime();
         for (MessageObject src : direct) {
             TLRPC.Message o = src.messageOwner;
-            if (TextUtils.isEmpty(o.message)) {
+            boolean hasFile = o.media != null && SvipeDirectFiles.isSvipeDocument(o.media.document);
+            if (TextUtils.isEmpty(o.message) && !hasFile) {
                 continue;
             }
             TLRPC.MessageFwdHeader fwd = null;
@@ -186,8 +276,22 @@ public class SvipeDirect {
                     fwd.date = o.date;
                 }
             }
+            if (hasFile) {
+                // The server lets only the two original participants fetch a file: re-upload our copy.
+                java.io.File local = SvipeDirectFiles.localFile(account, src);
+                if (local == null) {
+                    SvipeDirectFiles.toast(R.string.SvipeDirectFileNotReady);
+                    continue;
+                }
+                ArrayList<SvipeDirectFiles.Source> one = new ArrayList<>();
+                SvipeDirectFiles.Source source = SvipeDirectFiles.Source.of(local.getAbsolutePath(), null);
+                source.name = org.telegram.messenger.FileLoader.getDocumentFileName(o.media.document);
+                one.add(source);
+                sendSources(account, dialogId, one, o.message == null ? "" : o.message, o.entities, 0, fwd);
+                continue;
+            }
             String clientId = newClientId();
-            TLRPC.TL_message msg = build(localMid(clientId), me, dialogId, true, now, o.message, o.entities, 0, fwd);
+            TLRPC.TL_message msg = build(account, localMid(clientId), me, dialogId, true, now, o.message, o.entities, 0, fwd);
             msg.svipeDirectClientId = clientId;
             enqueue(account, dialogId, clientId, msg);
         }
@@ -221,10 +325,18 @@ public class SvipeDirect {
     }
 
     private static void enqueue(int account, long dialogId, String clientId, TLRPC.TL_message msg) {
+        enqueue(account, dialogId, clientId, msg, null, null);
+    }
+
+    private static void enqueue(int account, long dialogId, String clientId, TLRPC.TL_message msg,
+                                SvipeDirectFiles.Meta file, String path) {
         final MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
             try {
                 ensureTable(account, storage.getDatabase());
+                if (file != null) {
+                    SvipeDirectFiles.insert(storage.getDatabase(), dialogId, clientId, true, file, path, SvipeDirectFiles.F_UPLOAD);
+                }
                 upsert(storage.getDatabase(), dialogId, clientId, msg, STATE_PENDING);
             } catch (Exception e) {
                 FileLog.e(e);
@@ -250,6 +362,7 @@ public class SvipeDirect {
         if (clientId == null) {
             return;
         }
+        SvipeDirectFiles.onMessageGone(account, dialogId, clientId);
         final MessagesStorage storage = MessagesStorage.getInstance(account);
         storage.getStorageQueue().postRunnable(() -> {
             try {
@@ -278,7 +391,7 @@ public class SvipeDirect {
      * Telegram message at all). Best-effort: any failure leaves the page as it was.
      */
     public static int mergeInto(int account, SQLiteDatabase db, long dialogId, ArrayList<TLRPC.Message> page) {
-        if (dialogId <= 0) {
+        if (dialogId == 0 || org.telegram.messenger.DialogObject.isEncryptedDialog(dialogId)) {
             return 0;
         }
         try {
@@ -307,14 +420,22 @@ public class SvipeDirect {
             }
             int added = 0;
             SQLiteCursor c = db.queryFinalized(String.format(Locale.US,
-                    "SELECT data, client_id FROM svipe_direct_messages WHERE uid = %d AND state != %d%s ORDER BY date DESC LIMIT 500",
-                    dialogId, STATE_DELETED, where));
+                    "SELECT m.data, m.client_id, f.path, f.state, f.out FROM svipe_direct_messages m " +
+                    "LEFT JOIN svipe_direct_files f ON f.uid = m.uid AND f.client_id = m.client_id " +
+                    "WHERE m.uid = %d AND m.state != %d%s ORDER BY m.date DESC LIMIT 500",
+                    dialogId, STATE_DELETED, where.replace("date", "m.date")));
             while (c.next()) {
                 TLRPC.Message m = c.tlObjectValue(0, TLRPC.Message::TLdeserialize, false);
                 if (m != null) {
                     m.svipeDirect = true;
                     m.svipeDirectClientId = c.stringValue(1);
                     m.dialog_id = dialogId;
+                    if (!c.isNull(2) && c.intValue(4) == 1) {
+                        m.attachPath = c.stringValue(2); // my own file: shown (and opened) from where it was sent
+                    }
+                    if (!c.isNull(3) && c.intValue(3) == SvipeDirectFiles.F_UPLOAD) {
+                        SvipeDirectFiles.markUploadPending(m.svipeDirectClientId);
+                    }
                     page.add(m);
                     added++;
                 }
@@ -340,7 +461,7 @@ public class SvipeDirect {
 
     /** A chat became visible ({@code dialogId}) or went away (0): poll fast while it is on screen. */
     public static void setOpenChat(int account, long dialogId) {
-        openDialogId = dialogId > 0 ? dialogId : 0;
+        openDialogId = dialogId;
         if (openDialogId != 0) {
             syncNow(account);
         }
@@ -385,6 +506,7 @@ public class SvipeDirect {
                 return;
             }
             registerPushToken(account, token);
+            AndroidUtilities.runOnUIThread(() -> SvipeDirectFiles.kick(account));
             flushOutbox(account, token, () -> fetchUpdates(account, token));
         });
     }
@@ -447,6 +569,8 @@ public class SvipeDirect {
 
     private static final class Pending {
         long dialogId;
+        long chatId; // Bot-API id for a group/channel message, 0 for 1:1
+        boolean membersAsked;
         String clientId;
         byte[] body;
     }
@@ -458,7 +582,9 @@ public class SvipeDirect {
             try {
                 ensureTable(account, storage.getDatabase());
                 SQLiteCursor c = storage.getDatabase().queryFinalized(String.format(Locale.US,
-                        "SELECT uid, client_id, data FROM svipe_direct_messages WHERE state = %d ORDER BY date LIMIT 50", STATE_PENDING));
+                        "SELECT m.uid, m.client_id, m.data, f.file_id, f.name, f.size, f.mime, f.sha256, f.state FROM svipe_direct_messages m " +
+                        "LEFT JOIN svipe_direct_files f ON f.uid = m.uid AND f.client_id = m.client_id " +
+                        "WHERE m.state = %d ORDER BY m.date LIMIT 50", STATE_PENDING));
                 while (c.next()) {
                     Pending p = new Pending();
                     p.dialogId = c.longValue(0);
@@ -466,6 +592,18 @@ public class SvipeDirect {
                     TLRPC.Message m = c.tlObjectValue(2, TLRPC.Message::TLdeserialize, false);
                     if (m == null) {
                         continue;
+                    }
+                    SvipeDirectFiles.Meta file = null;
+                    if (!c.isNull(3)) {
+                        if (c.intValue(8) != SvipeDirectFiles.F_UPLOADED) {
+                            continue; // the uploader sends it once the bytes are on the server
+                        }
+                        file = new SvipeDirectFiles.Meta();
+                        file.id = c.stringValue(3);
+                        file.name = c.stringValue(4);
+                        file.size = c.longValue(5);
+                        file.mime = c.stringValue(6);
+                        file.sha256 = c.stringValue(7);
                     }
                     String replyCid = null;
                     if (m.reply_to != null && m.reply_to.reply_to_msg_id != 0) {
@@ -477,7 +615,8 @@ public class SvipeDirect {
                         }
                         rc.dispose();
                     }
-                    p.body = encodeBody(m, replyCid).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    p.chatId = p.dialogId < 0 ? botApiChatId(account, p.dialogId) : 0;
+                    p.body = encodeBody(m, replyCid, file).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                     pending.add(p);
                 }
                 c.dispose();
@@ -494,9 +633,32 @@ public class SvipeDirect {
             return;
         }
         Pending p = pending.get(i);
+        long[] audience = null;
+        if (p.chatId != 0) {
+            audience = SvipeDirectMembers.cached(account, p.dialogId);
+            if (audience == null && !p.membersAsked) {
+                p.membersAsked = true;
+                SvipeDirectMembers.load(account, p.dialogId, () -> sendNext(account, token, pending, i, next));
+                return;
+            }
+            if (audience == null) {
+                audience = SvipeDirectMembers.peek(account, p.dialogId);
+            }
+        }
         try {
             JSONObject body = new JSONObject();
-            body.put("peer_tg_id", p.dialogId);
+            if (p.chatId != 0) {
+                body.put("chat_id", p.chatId);
+                JSONArray rc = new JSONArray();
+                if (audience != null) {
+                    for (long id : audience) {
+                        rc.put(id);
+                    }
+                }
+                body.put("recipients", rc);
+            } else {
+                body.put("peer_tg_id", p.dialogId);
+            }
             body.put("client_id", p.clientId);
             body.put("body_b64", Base64.encodeToString(p.body, Base64.NO_WRAP));
             SvipeApi.post("/v1/direct/send", body, token, (r, code, err) -> {
@@ -579,6 +741,9 @@ public class SvipeDirect {
                 }
                 boolean out = from == me;
                 long dialogId = out ? to : from;
+                if (!it.isNull("chat_id") && it.optLong("chat_id", 0) < 0) {
+                    dialogId = dialogFromBotApi(it.optLong("chat_id")); // a group/channel message: my copy of it
+                }
                 int existing = -1;
                 SQLiteCursor c = db.queryFinalized(String.format(Locale.US,
                         "SELECT state FROM svipe_direct_messages WHERE uid = %d AND client_id = '%s'", dialogId, clientId));
@@ -595,6 +760,7 @@ public class SvipeDirect {
                         if (existing >= 0) {
                             removed.add(localMid(clientId));
                         }
+                        SvipeDirectFiles.onMessageGone(account, dialogId, clientId);
                     }
                     continue;
                 }
@@ -608,13 +774,17 @@ public class SvipeDirect {
                     continue; // already have it (or I deleted it here)
                 }
                 Body parsed = decodeBody(it.optString("body_b64", ""));
-                if (parsed == null || TextUtils.isEmpty(parsed.text)) {
+                if (parsed == null || TextUtils.isEmpty(parsed.text) && parsed.file == null) {
                     continue;
                 }
                 int replyMid = parsed.replyClientId != null ? localMid(parsed.replyClientId) : 0;
-                TLRPC.TL_message msg = build(localMid(clientId), from, dialogId, out, it.optInt("date"),
+                TLRPC.TL_message msg = build(account, localMid(clientId), from, dialogId, out, it.optInt("date"),
                         parsed.text, parsed.entities, replyMid, parsed.fwd);
                 msg.svipeDirectClientId = clientId;
+                if (parsed.file != null) {
+                    SvipeDirectFiles.attach(msg, parsed.file);
+                    SvipeDirectFiles.insert(db, dialogId, clientId, out, parsed.file, null, SvipeDirectFiles.F_DOWNLOAD);
+                }
                 upsert(db, dialogId, clientId, msg, STATE_SENT);
                 added.add(msg);
             }
@@ -638,12 +808,13 @@ public class SvipeDirect {
                     notifyIncoming(account, m);
                 }
             }
+            SvipeDirectFiles.kick(account); // auto-download what just arrived
         });
     }
 
     // ---- message construction / storage ----
 
-    static TLRPC.TL_message build(int mid, long fromId, long dialogId, boolean out, int date, String text,
+    static TLRPC.TL_message build(int account, int mid, long fromId, long dialogId, boolean out, int date, String text,
                                   ArrayList<TLRPC.MessageEntity> entities, int replyMid, TLRPC.MessageFwdHeader fwd) {
         TLRPC.TL_message m = new TLRPC.TL_message();
         m.id = mid;
@@ -652,10 +823,27 @@ public class SvipeDirect {
         m.date = date;
         m.message = text;
         m.dialog_id = dialogId;
-        m.peer_id = new TLRPC.TL_peerUser();
-        m.peer_id.user_id = dialogId;
         m.from_id = new TLRPC.TL_peerUser();
         m.from_id.user_id = fromId;
+        if (dialogId > 0) {
+            m.peer_id = new TLRPC.TL_peerUser();
+            m.peer_id.user_id = dialogId;
+        } else {
+            TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-dialogId);
+            if (chat != null && !ChatObject.isChannel(chat)) {
+                m.peer_id = new TLRPC.TL_peerChat();
+                m.peer_id.chat_id = -dialogId;
+            } else {
+                m.peer_id = new TLRPC.TL_peerChannel();
+                m.peer_id.channel_id = -dialogId;
+                if (chat != null && !chat.megagroup) {
+                    // A channel: the message is a post of the channel itself, like any other there.
+                    m.post = true;
+                    m.from_id = new TLRPC.TL_peerChannel();
+                    m.from_id.channel_id = -dialogId;
+                }
+            }
+        }
         m.flags |= TLObject.FLAG_8;
         if (entities != null && !entities.isEmpty()) {
             m.entities = new ArrayList<>(entities);
@@ -687,9 +875,14 @@ public class SvipeDirect {
         ArrayList<TLRPC.MessageEntity> entities = new ArrayList<>();
         String replyClientId;
         TLRPC.MessageFwdHeader fwd;
+        SvipeDirectFiles.Meta file;
     }
 
     static String encodeBody(TLRPC.Message m, String replyClientId) throws Exception {
+        return encodeBody(m, replyClientId, null);
+    }
+
+    static String encodeBody(TLRPC.Message m, String replyClientId, SvipeDirectFiles.Meta file) throws Exception {
         JSONObject o = new JSONObject();
         o.put("v", 1);
         o.put("text", m.message == null ? "" : m.message);
@@ -720,6 +913,15 @@ public class SvipeDirect {
             }
             f.put("date", m.fwd_from.date);
             o.put("fwd", f);
+        }
+        if (file != null) {
+            JSONObject f = new JSONObject();
+            f.put("id", file.id);
+            f.put("name", file.name);
+            f.put("size", file.size);
+            f.put("mime", file.mime == null ? "application/octet-stream" : file.mime);
+            f.put("sha256", file.sha256 == null ? "" : file.sha256);
+            o.put("file", f);
         }
         return o.toString();
     }
@@ -796,6 +998,19 @@ public class SvipeDirect {
                 h.date = f.optInt("date");
                 b.fwd = h.flags != 0 ? h : null;
             }
+            JSONObject file = o.optJSONObject("file");
+            if (file != null) {
+                SvipeDirectFiles.Meta m = new SvipeDirectFiles.Meta();
+                m.id = file.optString("id", "");
+                m.name = SvipeDirectFiles.safeName(file.optString("name", ""));
+                m.size = file.optLong("size", 0);
+                m.mime = file.optString("mime", "");
+                String sha = file.optString("sha256", "").toLowerCase(Locale.ROOT);
+                m.sha256 = sha.matches("^[0-9a-f]{64}$") ? sha : "";
+                if (m.id.matches("^[0-9a-f]{32}$") && m.size > 0 && m.size <= SvipeDirectFiles.MAX_BYTES) {
+                    b.file = m;
+                }
+            }
             return b;
         } catch (Throwable e) {
             FileLog.e(e);
@@ -858,10 +1073,15 @@ public class SvipeDirect {
         st.dispose();
     }
 
+    static void ensureTables(int account, SQLiteDatabase db) throws Exception {
+        ensureTable(account, db);
+    }
+
     private static void ensureTable(int account, SQLiteDatabase db) throws Exception {
         if (tableReady[account]) {
             return;
         }
+        SvipeDirectFiles.ensureTable(db);
         db.executeFast("CREATE TABLE IF NOT EXISTS svipe_direct_messages(uid INTEGER, client_id TEXT, mid INTEGER, date INTEGER, out INTEGER, state INTEGER, data BLOB, PRIMARY KEY(uid, client_id));").stepThis().dispose();
         db.executeFast("CREATE INDEX IF NOT EXISTS svipe_direct_messages_uid_date_idx ON svipe_direct_messages(uid, date);").stepThis().dispose();
         db.executeFast("CREATE INDEX IF NOT EXISTS svipe_direct_messages_state_idx ON svipe_direct_messages(state);").stepThis().dispose();
@@ -882,19 +1102,37 @@ public class SvipeDirect {
             }
             TLRPC.User user = MessagesController.getInstance(account).getUser(m.dialog_id);
             String title = user != null ? UserObject.getUserName(user) : "Svipe";
+            if (m.dialog_id < 0) {
+                TLRPC.Chat chat = MessagesController.getInstance(account).getChat(-m.dialog_id);
+                title = chat != null ? chat.title : "Svipe";
+            }
+            String text = m.message;
+            if (TextUtils.isEmpty(text) && m.media != null && m.media.document != null) {
+                text = org.telegram.messenger.FileLoader.getDocumentFileName(m.media.document);
+            }
+            if (m.dialog_id < 0 && !m.post && m.from_id != null) {
+                TLRPC.User sender = MessagesController.getInstance(account).getUser(m.from_id.user_id);
+                if (sender != null) {
+                    text = UserObject.getFirstName(sender) + ": " + text;
+                }
+            }
             Intent intent = new Intent(ctx, LaunchActivity.class);
             intent.setAction("com.tmessages.openchat" + Math.random() + Integer.MAX_VALUE);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            intent.putExtra("userId", m.dialog_id);
+            if (m.dialog_id < 0) {
+                intent.putExtra("chatId", -m.dialog_id);
+            } else {
+                intent.putExtra("userId", m.dialog_id);
+            }
             intent.putExtra("currentAccount", account);
             PendingIntent pi = PendingIntent.getActivity(ctx, (int) m.dialog_id, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
                     .setSmallIcon(R.drawable.notification)
                     .setContentTitle(title)
-                    .setContentText(m.message)
+                    .setContentText(text)
                     .setSubText(LocaleController.getString(R.string.SvipeDirectHint))
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(m.message))
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setContentIntent(pi);

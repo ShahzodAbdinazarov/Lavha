@@ -12368,7 +12368,18 @@
     <string name="SvipeDirectHint">via Svipe</string>
     <string name="SvipeDirectChannel">Svipe messages</string>
     <string name="SvipeDirectMenuHint">Sent via Svipe only — Telegram never saw this message.</string>
-    <string name="SvipeDirectForwardOnlyPrivate">Messages sent via Svipe can only be forwarded to private chats for now.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Messages sent via Svipe can\'t be forwarded to this chat (bots, secret chats and Saved Messages are not supported yet).</string>
+    <string name="SvipeDirectFileMissing">The file could not be read, so it was not sent.</string>
+    <string name="SvipeDirectFileTooBig">Files sent via Svipe can be up to 2 GB.</string>
+    <string name="SvipeDirectFileQuota">Today\'s Svipe upload limit is reached. Please try again tomorrow.</string>
+    <string name="SvipeDirectFileFailed">The file could not be sent via Svipe.</string>
+    <string name="SvipeDirectFileNotReady">Download the file first, then forward it.</string>
+    <string name="SvipeApkOnlyViaSvipe">APK files only via Svipe</string>
+    <string name="SvipeApkOnlyViaSvipeInfo">APK files are never sent through Telegram: they go via Svipe automatically.</string>
+    <string name="SvipeApkOnlyViaSvipeBlocked">APK files are sent only via Svipe, and Svipe can\'t deliver to this chat. You can turn this off in Svipe settings.</string>
+    <string name="SvipeApkSentViaSvipe">The APK file is being sent via Svipe.</string>
+    <string name="SvipeApkDownloadingForSvipe">Downloading the APK file to send it via Svipe.</string>
+    <string name="SvipeApkDownloadFailed">The APK file could not be downloaded, so it was not sent.</string>
     <!-- Speech to Text -->
     <string name="SpeechToTextTitle">Speech to Text</string>
     <string name="SpeechToTextSettingsSubtitle">Voice message transcription and dictation</string>

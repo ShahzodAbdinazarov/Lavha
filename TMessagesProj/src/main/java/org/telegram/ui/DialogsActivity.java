@@ -680,6 +680,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private DialogsActivityDelegate delegate;
 
     private ArrayList<MediaController.PhotoEntry> sharedMediaEntries;
+    public boolean svipeShareFiles; // Svipe — the share being sent carries files (LaunchActivity sets it)
+    public boolean svipeDirectSend; // Svipe — the user picked "Send via Svipe" for this share
     private String sharedLink;
     private CharSequence sharedTextSeed;
     private ShareTopView shareTopView;
@@ -12444,7 +12446,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
         final boolean multipleMedia = sharedMediaEntries != null && sharedMediaEntries.size() > 1;
 
+        final boolean svipeDirect = svipeShareFiles && selectedDialogs.size() == 1
+                && org.telegram.svipe.SvipeDirect.canSendTo(currentAccount, selectedDialogs.get(0));
         ItemOptions.makeOptions(this, view)
+            .addIf(svipeDirect, R.drawable.msg_send, getString(R.string.SvipeDirectSend), () -> {
+                this.svipeDirectSend = true;
+                this.forceDocument = false;
+                if (delegate == null || selectedDialogs.isEmpty()) {
+                    return;
+                }
+                final ArrayList<MessagesStorage.TopicKey> topicKeys = new ArrayList<>();
+                topicKeys.add(MessagesStorage.TopicKey.of(selectedDialogs.get(0), 0));
+                delegate.didSelectDialogs(DialogsActivity.this, topicKeys, commentView.getFieldText(), false, notify, scheduleDate, scheduleRepeatPeriod, null);
+            })
             .addIf(canSendDocs, R.drawable.msg_sendfile, LocaleController.getString(multipleMedia ? R.string.SendAsFiles : R.string.SendAsFile), () -> {
                 this.forceDocument = true;
                 if (delegate == null || selectedDialogs.isEmpty()) {

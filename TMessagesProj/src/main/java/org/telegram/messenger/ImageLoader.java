@@ -2709,6 +2709,18 @@ public class ImageLoader {
         return Math.min(1f, progress[0] / (float) progress[1]);
     }
 
+    /** Svipe — progress of a transfer FileLoader does not run (SvipeDirectFiles); null clears it. */
+    public void setSvipeFileProgress(String location, long[] sizes) {
+        if (location == null) {
+            return;
+        }
+        if (sizes == null) {
+            fileProgresses.remove(location);
+        } else {
+            fileProgresses.put(location, sizes);
+        }
+    }
+
     public long[] getFileProgressSizes(String location) {
         if (location == null) {
             return null;

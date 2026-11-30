@@ -2252,6 +2252,11 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             ArrayList<MessageObject> rest = org.telegram.svipe.SvipeDirect.forwardDirect(currentAccount, peer, messages, forwardFromMyName);
             return rest.isEmpty() ? 0 : sendMessage(rest, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
         }
+        if (org.telegram.svipe.SvipeApkPolicy.hasApk(messages)) {
+            // Svipe — a forwarded APK goes via Svipe (downloaded from Telegram first if needed) or is refused.
+            ArrayList<MessageObject> rest = org.telegram.svipe.SvipeApkPolicy.splitForward(currentAccount, peer, messages, forwardFromMyName);
+            return rest.isEmpty() ? 0 : sendMessage(rest, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;
@@ -3063,6 +3068,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     public void editMessage(MessageObject messageObject, TLRPC.TL_inputPollAnswer pollToAddOptionMessageObject, TLRPC.TL_photo photo, VideoEditedInfo videoEditedInfo, TLRPC.TL_document document, String path, TLRPC.PhotoSize cover, HashMap<String, String> params, boolean retry, boolean hasMediaSpoilers, Object parentObject) {
         if (messageObject == null) {
             return;
+        }
+        if (!retry && document != null && org.telegram.svipe.SvipeApkPolicy.blocksEdit(document, path)) {
+            return; // Svipe — an APK must not become a Telegram message's media
         }
         if (params == null) {
             params = new HashMap<>();
@@ -4528,6 +4536,26 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         }
         if (peer == 0) {
             return;
+        }
+        if (document != null) {
+            // Svipe — "APK files only via Svipe": an APK never goes to Telegram; it is routed or refused.
+            int svipeApk = org.telegram.svipe.SvipeApkPolicy.checkSend(currentAccount, peer, document, path,
+                    caption != null ? caption : message, entities, quick_reply_shortcut != null || quick_reply_shortcut_id != 0, parentObject);
+            if (svipeApk != org.telegram.svipe.SvipeApkPolicy.PASS) {
+                if (retryMessageObject != null) {
+                    ArrayList<Integer> ids = new ArrayList<>();
+                    ids.add(retryMessageObject.getId());
+                    if (svipeApk == org.telegram.svipe.SvipeApkPolicy.ROUTED) {
+                        getMessagesController().deleteMessages(ids, null, null, retryMessageObject.getDialogId(), 0, false, 0);
+                    } else {
+                        getMessagesStorage().markMessageAsSendError(retryMessageObject.messageOwner, retryMessageObject.scheduled ? 1 : 0);
+                        retryMessageObject.messageOwner.send_state = MessageObject.MESSAGE_SEND_STATE_SEND_ERROR;
+                        getNotificationCenter().postNotificationName(NotificationCenter.messageSendError, retryMessageObject.getId());
+                        processSentMessage(retryMessageObject.getId());
+                    }
+                }
+                return;
+            }
         }
         if (richMessage != null && DialogObject.isEncryptedDialog(peer)) {
             return;

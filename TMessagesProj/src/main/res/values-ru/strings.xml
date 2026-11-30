@@ -748,5 +748,16 @@
     <string name="SvipeDirectHint">через Svipe</string>
     <string name="SvipeDirectChannel">Сообщения Svipe</string>
     <string name="SvipeDirectMenuHint">Отправлено только через Svipe — Telegram это сообщение не видел.</string>
-    <string name="SvipeDirectForwardOnlyPrivate">Сообщения через Svipe пока можно пересылать только в личные чаты.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Сообщения через Svipe нельзя переслать в этот чат (боты, секретные чаты и Избранное пока не поддерживаются).</string>
+    <string name="SvipeDirectFileMissing">Не удалось прочитать файл, поэтому он не отправлен.</string>
+    <string name="SvipeDirectFileTooBig">Через Svipe можно отправлять файлы до 2 ГБ.</string>
+    <string name="SvipeDirectFileQuota">Дневной лимит загрузок Svipe исчерпан. Пожалуйста, попробуйте завтра.</string>
+    <string name="SvipeDirectFileFailed">Не удалось отправить файл через Svipe.</string>
+    <string name="SvipeDirectFileNotReady">Сначала скачайте файл, затем перешлите его.</string>
+    <string name="SvipeApkOnlyViaSvipe">APK-файлы только через Svipe</string>
+    <string name="SvipeApkOnlyViaSvipeInfo">APK-файлы никогда не отправляются через Telegram: они автоматически идут через Svipe.</string>
+    <string name="SvipeApkOnlyViaSvipeBlocked">APK-файлы отправляются только через Svipe, а Svipe не может доставить их в этот чат. Это можно отключить в настройках Svipe.</string>
+    <string name="SvipeApkSentViaSvipe">APK-файл отправляется через Svipe.</string>
+    <string name="SvipeApkDownloadingForSvipe">APK-файл скачивается, чтобы отправить его через Svipe.</string>
+    <string name="SvipeApkDownloadFailed">Не удалось скачать APK-файл, поэтому он не отправлен.</string>
 </resources>

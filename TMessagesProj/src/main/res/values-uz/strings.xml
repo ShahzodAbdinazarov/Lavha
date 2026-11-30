@@ -475,5 +475,16 @@
     <string name="SvipeDirectHint">Svipe orqali</string>
     <string name="SvipeDirectChannel">Svipe xabarlari</string>
     <string name="SvipeDirectMenuHint">Bu xabar faqat Svipe orqali yuborilgan — Telegram uni ko\'rmagan.</string>
-    <string name="SvipeDirectForwardOnlyPrivate">Svipe orqali kelgan xabarlarni hozircha faqat shaxsiy chatlarga uzatish mumkin.</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Svipe orqali kelgan xabarlarni bu chatga uzatib bo\'lmaydi (botlar, maxfiy chatlar va Saqlangan xabarlar hozircha qo\'llab-quvvatlanmaydi).</string>
+    <string name="SvipeDirectFileMissing">Faylni o\'qib bo\'lmadi, shuning uchun u yuborilmadi.</string>
+    <string name="SvipeDirectFileTooBig">Svipe orqali 2 GB gacha bo\'lgan fayllarni yuborish mumkin.</string>
+    <string name="SvipeDirectFileQuota">Bugungi Svipe yuklash limiti tugadi. Iltimos, ertaga qayta urinib ko\'ring.</string>
+    <string name="SvipeDirectFileFailed">Faylni Svipe orqali yuborib bo\'lmadi.</string>
+    <string name="SvipeDirectFileNotReady">Avval faylni yuklab oling, keyin uzating.</string>
+    <string name="SvipeApkOnlyViaSvipe">APK fayllar faqat Svipe orqali</string>
+    <string name="SvipeApkOnlyViaSvipeInfo">APK fayllar hech qachon Telegram orqali yuborilmaydi: ular avtomatik ravishda Svipe orqali ketadi.</string>
+    <string name="SvipeApkOnlyViaSvipeBlocked">APK fayllar faqat Svipe orqali yuboriladi, Svipe esa bu chatga yetkaza olmaydi. Buni Svipe sozlamalarida o\'chirib qo\'yishingiz mumkin.</string>
+    <string name="SvipeApkSentViaSvipe">APK fayl Svipe orqali yuborilmoqda.</string>
+    <string name="SvipeApkDownloadingForSvipe">APK fayl Svipe orqali yuborish uchun yuklab olinmoqda.</string>
+    <string name="SvipeApkDownloadFailed">APK faylni yuklab bo\'lmadi, shuning uchun u yuborilmadi.</string>
 </resources>
