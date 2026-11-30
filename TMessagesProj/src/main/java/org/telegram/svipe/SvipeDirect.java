@@ -100,7 +100,7 @@ public class SvipeDirect {
 
     // ---- who can be written to ----
 
-    /** Private chats with a real person only: no bots, not Saved Messages, not service/deleted accounts. */
+    /** Private chats with a real person (or Saved Messages): no bots, not service/deleted accounts. */
     public static boolean canSendTo(int account, long dialogId) {
         if (dialogId < 0) {
             // Groups (any) and channels where I can post. The audience is my view of the member list.
@@ -114,7 +114,8 @@ public class SvipeDirect {
             return false;
         }
         TLRPC.User user = MessagesController.getInstance(account).getUser(dialogId);
-        return user != null && !user.bot && !UserObject.isUserSelf(user) && !UserObject.isDeleted(user)
+        // Saved Messages (myself) included: the server keeps one row, from = to = me.
+        return user != null && !user.bot && !UserObject.isDeleted(user)
                 && !UserObject.isService(user.id);
     }
 
@@ -238,7 +239,7 @@ public class SvipeDirect {
     /**
      * Forward the Svipe messages among {@code messages} to {@code dialogId} through Svipe as well, and return
      * the rest (the ordinary Telegram ones) for the normal forward. A target Svipe cannot reach yet (group,
-     * channel, bot, Saved Messages) gets nothing: the user is told, and the text never goes to Telegram.
+     * bot, secret chat) gets nothing: the user is told, and the text never goes to Telegram.
      */
     public static ArrayList<MessageObject> forwardDirect(int account, long dialogId, ArrayList<MessageObject> messages,
                                                          boolean forwardFromMyName) {

@@ -475,7 +475,7 @@
     <string name="SvipeDirectHint">Svipe orqali</string>
     <string name="SvipeDirectChannel">Svipe xabarlari</string>
     <string name="SvipeDirectMenuHint">Bu xabar faqat Svipe orqali yuborilgan — Telegram uni ko\'rmagan.</string>
-    <string name="SvipeDirectForwardOnlyPrivate">Svipe orqali kelgan xabarlarni bu chatga uzatib bo\'lmaydi (botlar, maxfiy chatlar va Saqlangan xabarlar hozircha qo\'llab-quvvatlanmaydi).</string>
+    <string name="SvipeDirectForwardOnlyPrivate">Svipe orqali kelgan xabarlarni bu chatga uzatib bo\'lmaydi (botlar va maxfiy chatlar hozircha qo\'llab-quvvatlanmaydi).</string>
     <string name="SvipeDirectFileMissing">Faylni o\'qib bo\'lmadi, shuning uchun u yuborilmadi.</string>
     <string name="SvipeDirectFileTooBig">Svipe orqali 2 GB gacha bo\'lgan fayllarni yuborish mumkin.</string>
     <string name="SvipeDirectFileQuota">Bugungi Svipe yuklash limiti tugadi. Iltimos, ertaga qayta urinib ko\'ring.</string>

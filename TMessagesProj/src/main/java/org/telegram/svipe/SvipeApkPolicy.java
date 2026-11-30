@@ -26,9 +26,9 @@ import java.util.Locale;
  * message, every forward, every retry, every media edit), not at the UI entry points, so no path slips by.
  *
  * <ul>
- *   <li>Private chat with a person: the file goes via {@link SvipeDirect} instead, automatically. A
+ *   <li>Private chat, Saved Messages, group or channel: the file goes via {@link SvipeDirect} instead, automatically. A
  *       Telegram APK being forwarded is downloaded from Telegram first if this device lacks it.</li>
- *   <li>Anywhere Svipe cannot deliver (groups, channels, bots, secret chats, Saved Messages): the send is
+ *   <li>Anywhere Svipe cannot deliver (bots, secret chats): the send is
  *       refused with a bulletin saying why — never silently dropped.</li>
  * </ul>
  */
