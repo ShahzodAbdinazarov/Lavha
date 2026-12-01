@@ -1492,7 +1492,7 @@ public class SvipeVideoPlayerController {
         if (pipSession != null || player == null || player.player == null || stage == null) return;
         try {
             // No system PiP on this device, or the user switched it off for us.
-            if (!org.telegram.utils.pip.PipCoordinator.canEnterSystemPip()) return;
+            if (!org.telegram.utils.pip.PipEnvironment.canUseSystemPip(org.telegram.messenger.ApplicationLoader.applicationContext)) return;
             pipSession = org.telegram.utils.pip.PipCoordinator.getInstance().register(pipContent);
         } catch (Exception e) {
             FileLog.e(e);
