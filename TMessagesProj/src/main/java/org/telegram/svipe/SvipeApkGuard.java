@@ -442,6 +442,9 @@ public final class SvipeApkGuard {
             // Now a text bubble, and a text bubble with no layout blocks draws as an empty one.
             messageObject.applyNewText(messageObject.messageText);
         }
+        // The cell keeps its old layout for the SAME MessageObject unless told otherwise: without this
+        // a newly blocked APK drew the warning on top of the file row and the caption it still held.
+        messageObject.forceUpdate = true;
         return true;
     }
 
