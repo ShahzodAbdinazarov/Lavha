@@ -8214,6 +8214,9 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
                     PhotoViewer.getInstance().openPhoto(sharedMediaData[selectedMode].messages, index, dialog_id, mergeDialogId, topicId, provider);
                 }
             } else if (selectedMode == TAB_FILES) {
+                if (view instanceof SharedDocumentCell && org.telegram.svipe.SvipeApkGuard.isBlockedMessage(message)) {
+                    return; // Svipe: a blocked APK opens and downloads nothing
+                }
                 if (view instanceof SharedDocumentCell) {
                     SharedDocumentCell cell = (SharedDocumentCell) view;
                     TLRPC.Document document = message.getDocument();

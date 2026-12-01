@@ -1641,7 +1641,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     }
                 }
                 messageString = formatTopicsNames();
-                String restrictionReason = message != null ? MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason) : null;
+                String restrictionReason = message != null ? svipeRestrictionReason(message) : null;
                 buttonString = message != null ? getMessageStringFormatted(messageFormatType, restrictionReason, messageNameString, true) : "";
                 if (applyName && buttonString.length() >= 0 && messageNameString != null) {
                     SpannableStringBuilder spannableStringBuilder = SpannableStringBuilder.valueOf(buttonString);
@@ -1757,7 +1757,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             }
                         }
                     } else {
-                        String restrictionReason = MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);
+                        String restrictionReason = svipeRestrictionReason(message);
                         TLRPC.User fromUser = null;
                         TLRPC.Chat fromChat = null;
                         long fromId = message.getFromChatId();
@@ -5793,11 +5793,23 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         return captionMessage;
     }
 
+    /**
+     * Svipe: a blocked APK (or a file sharing its group and caption) is previewed only as the warning
+     * title. Telegram's own restriction-reason path already drops the file name, caption and thumbs,
+     * so the warning rides that path instead of a new one.
+     */
+    private static String svipeRestrictionReason(MessageObject message) {
+        if (org.telegram.svipe.SvipeApkGuard.isCut(message)) {
+            return org.telegram.svipe.SvipeApkGuard.previewText();
+        }
+        return MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);
+    }
+
     public void updateMessageThumbs() {
         if (message == null) {
             return;
         }
-        String restrictionReason = MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);
+        String restrictionReason = svipeRestrictionReason(message);
         if (message != null && message.messageOwner != null && message.messageOwner.media instanceof TLRPC.TL_messageMediaPaidMedia) {
             thumbsCount = 0;
             hasVideoThumb = false;

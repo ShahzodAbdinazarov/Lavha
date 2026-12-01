@@ -715,7 +715,7 @@ public class MessageObject {
     }
 
     public boolean shouldDrawReactions() {
-        if (isRepostPreview) {
+        if (isRepostPreview || svipeApkBlocked) {
             return false;
         }
         return true;
@@ -6233,6 +6233,7 @@ public class MessageObject {
                         blockedDoc != null ? blockedDoc.id : 0);
                 isRestrictedMessage = true;
                 svipeApkBlocked = true;
+                org.telegram.svipe.SvipeApkGuard.noteBlocked(this);
             } else if (messageOwner.rich_message != null) {
                 messageText = formatRichMessage(messageOwner.rich_message, isOutOwner());
                 messageText = AndroidUtilities.replaceNewLines(messageText);
@@ -7910,6 +7911,11 @@ public class MessageObject {
 
     public void generateCaption() {
         if (isRoundVideo()) return;
+        if (svipeApkBlocked || org.telegram.svipe.SvipeApkGuard.inBlockedGroup(this)) {
+            // Svipe: the caption of a blocked APK - or the shared caption of its group - is cut out.
+            caption = null;
+            return;
+        }
         final boolean hideLinks = shouldHideLinks();
         if (caption != null &&
             (translated && (messageOwner.translatedText != null || summarized && messageOwner.translatedSummaryText != null)) == captionTranslated &&
@@ -8175,9 +8181,12 @@ public class MessageObject {
     // only set in searching with tags
     public boolean isPrimaryGroupMessage;
     public boolean hasValidGroupId() {
+        // Svipe: a blocked APK leaves its album/document group and stands alone as the warning card.
+        if (svipeApkBlocked) return false;
         return getGroupId() != 0 && (photoThumbs != null && !photoThumbs.isEmpty() || type == TYPE_VIDEO || type == TYPE_PHOTO || isMusic() || isDocument());
     }
     public boolean hasValidGroupIdFast() {
+        if (svipeApkBlocked) return false;
         return getGroupId() != 0 && (photoThumbs != null && !photoThumbs.isEmpty() || type == TYPE_VIDEO || type == TYPE_PHOTO || type == TYPE_MUSIC || type == TYPE_FILE);
     }
 
@@ -8689,7 +8698,7 @@ public class MessageObject {
     }
 
     public boolean needDrawShareButton() {
-        if (isRepostPreview) {
+        if (isRepostPreview || svipeApkBlocked) {
             return false;
         }
         if (sideMenuEnabled) {
@@ -10553,7 +10562,7 @@ public class MessageObject {
     }
 
     public boolean canSetReaction() {
-        if (isEphemeral()) {
+        if (isEphemeral() || svipeApkBlocked) {
             return false;
         }
         if (messageOwner instanceof TLRPC.TL_messageService)
@@ -11991,7 +12000,7 @@ public class MessageObject {
     }
 
     public boolean canViewThread() {
-        if (messageOwner.action != null) {
+        if (messageOwner.action != null || svipeApkBlocked) {
             return false;
         }
         return hasReplies() || replyMessageObject != null && replyMessageObject.messageOwner.replies != null || getReplyTopMsgId() != 0;
@@ -12010,7 +12019,7 @@ public class MessageObject {
     }
 
     public boolean canEditMessage(TLRPC.Chat chat) {
-        return !isEphemeralAndNotWelcome() && canEditMessage(currentAccount, messageOwner, chat, scheduled);
+        return !svipeApkBlocked && !isEphemeralAndNotWelcome() && canEditMessage(currentAccount, messageOwner, chat, scheduled);
     }
 
     public boolean canEditMessageScheduleTime(TLRPC.Chat chat) {
@@ -12019,6 +12028,8 @@ public class MessageObject {
 
     public boolean canForwardMessage() {
         if (isQuickReply()) return false;
+        // Svipe: a blocked APK (or a message sharing its group) must never travel on.
+        if (org.telegram.svipe.SvipeApkGuard.isCut(this)) return false;
         if (type == TYPE_GIFT_STARS || type == TYPE_GIFT_THEME_UPDATE || type == TYPE_SUGGEST_BIRTHDAY || type == TYPE_GIFT_OFFER || type == TYPE_SHARING_OFFER || type == TYPE_COMMUNITY_CHANGED) return false;
         return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
     }
@@ -13433,7 +13444,7 @@ public class MessageObject {
     }
     
     public TLRPC.TL_availableEffect getEffect() {
-        if (messageOwner == null || (messageOwner.flags2 & 4) == 0)
+        if (messageOwner == null || (messageOwner.flags2 & 4) == 0 || svipeApkBlocked)
             return null;
         return MessagesController.getInstance(currentAccount).getEffect(messageOwner.effect);
     }
@@ -13445,6 +13456,7 @@ public class MessageObject {
     }
 
     public TLRPC.TL_factCheck getFactCheck() {
+        if (svipeApkBlocked) return null;
         return FactCheckController.getInstance(currentAccount).getFactCheck(this);
     }
 

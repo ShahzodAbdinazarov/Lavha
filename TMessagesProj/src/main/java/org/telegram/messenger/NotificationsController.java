@@ -2019,6 +2019,10 @@ public class NotificationsController extends BaseController implements Notificat
             if (messageObject.messageOwner != null && messageObject.messageOwner.rich_message != null) {
                 return messageObject.messageText.toString();
             }
+            if (org.telegram.svipe.SvipeApkGuard.isCut(messageObject)) {
+                // Svipe: a blocked APK is announced only by the warning title - never its file name or caption.
+                return org.telegram.svipe.SvipeApkGuard.previewText();
+            }
             if (dialogPreviewEnabled && (chat_id == 0 && fromId != 0 && preferences.getBoolean("EnablePreviewAll", true) || chat_id != 0 && (!isChannel && preferences.getBoolean("EnablePreviewGroup", true) || isChannel && preferences.getBoolean("EnablePreviewChannel", true)))) {
                 if (messageObject.messageOwner instanceof TLRPC.TL_messageService) {
                     userName[0] = null;
@@ -2690,6 +2694,15 @@ public class NotificationsController extends BaseController implements Notificat
         String msg = null;
         if (DialogObject.isEncryptedDialog(dialogId)) {
             msg = LocaleController.getString(R.string.YouHaveNewMessage);
+        } else if (org.telegram.svipe.SvipeApkGuard.isCut(messageObject)) {
+            // Svipe: a blocked APK is announced only by the warning title - never its file name or caption.
+            final String warning = org.telegram.svipe.SvipeApkGuard.previewText();
+            if (chatId == 0 || chat == null || ChatObject.isChannel(chat) && !chat.megagroup) {
+                msg = LocaleController.formatString(R.string.NotificationMessageText, name, warning);
+            } else {
+                msg = LocaleController.formatString(R.string.NotificationMessageGroupText, name, chat.title, warning);
+            }
+            text[0] = true;
         } else {
             if (chatId == 0 && fromId != 0) {
                 if (dialogPreviewEnabled && preferences.getBoolean("EnablePreviewAll", true)) {

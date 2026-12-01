@@ -2247,6 +2247,19 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        for (int i = 0; i < messages.size(); i++) {
+            if (org.telegram.svipe.SvipeApkGuard.isCut(messages.get(i))) {
+                // Svipe — a blocked APK (and anything sharing its group/caption) never travels on, whatever
+                // path led here: menu, multi-select, swipe, drag. The rest of the selection still goes.
+                final ArrayList<MessageObject> rest = new ArrayList<>(messages.size());
+                for (int j = 0; j < messages.size(); j++) {
+                    if (!org.telegram.svipe.SvipeApkGuard.isCut(messages.get(j))) {
+                        rest.add(messages.get(j));
+                    }
+                }
+                return rest.isEmpty() ? 0 : sendMessage(rest, peer, forwardFromMyName, hideCaption, notify, scheduleDate, scheduleRepeatPeriod, replyToTopMsg, video_timestamp, payStars, monoForumPeerId, suggestionParams);
+            }
+        }
         if (org.telegram.svipe.SvipeDirect.hasDirect(messages)) {
             // Svipe — a message that came via Svipe is forwarded via Svipe too; it never reaches Telegram.
             ArrayList<MessageObject> rest = org.telegram.svipe.SvipeDirect.forwardDirect(currentAccount, peer, messages, forwardFromMyName);

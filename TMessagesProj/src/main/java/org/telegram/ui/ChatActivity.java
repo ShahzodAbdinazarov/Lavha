@@ -5181,7 +5181,8 @@ public class ChatActivity extends BaseFragment implements
                             currentEncryptedChat == null && message.getId() < 0 ||
                             currentChat != null && ChatObject.isForum(currentChat) && !allowReplyOnOpenTopic ||
                             hasTextSelection() ||
-                            message.isEphemeral() && message.isOut()
+                            message.isEphemeral() && message.isOut() ||
+                            message.svipeApkBlocked
                         ) {
                             slidingViewSetOffset(0);
                             slidingView = null;
@@ -12990,7 +12991,8 @@ public class ChatActivity extends BaseFragment implements
     }
 
     private boolean canSaveSelectedMessage(MessageObject messageObject) {
-        return !isPeerNoForwards() && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards) && !messageObject.isRoundOnce() && !messageObject.isVoiceOnce();
+        return !isPeerNoForwards() && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards) && !messageObject.isRoundOnce() && !messageObject.isVoiceOnce()
+                && !messageObject.svipeApkBlocked; // Svipe: a blocked APK is never saved anywhere
     }
 
     private boolean hasSelectedNoforwardsMessage() {
@@ -15955,7 +15957,9 @@ public class ChatActivity extends BaseFragment implements
                 final SimpleTextView replyObjectTextView = replyLayout.current().obj;
                 final SimpleTextView replyObjectHintTextView = replyLayout.current().objHint;
 
-                String restrictionReason = MessagesController.getInstance(currentAccount).getRestrictionReason(messageObjectToReply.messageOwner.restriction_reason);
+                String restrictionReason = org.telegram.svipe.SvipeApkGuard.isCut(messageObjectToReply)
+                        ? org.telegram.svipe.SvipeApkGuard.previewText() // Svipe: never quote a blocked APK's own content
+                        : MessagesController.getInstance(currentAccount).getRestrictionReason(messageObjectToReply.messageOwner.restriction_reason);
                 chatActivityEnterView.setForceShowSendButton(false, false);
                 CharSequence name = null;
                 if (messageObjectToReply.isForwarded() && messageObjectToReply.getDialogId() != dialog_id) {
@@ -16444,7 +16448,7 @@ public class ChatActivity extends BaseFragment implements
             TLRPC.PhotoSize photoSize = null;
             TLRPC.PhotoSize thumbPhotoSize = null;
             TLObject photoSizeObject = null;
-            if (thumbMediaMessageObject != null && TextUtils.isEmpty(MessagesController.getInstance(currentAccount).getRestrictionReason(thumbMediaMessageObject.messageOwner.restriction_reason))) {
+            if (thumbMediaMessageObject != null && !org.telegram.svipe.SvipeApkGuard.isCut(thumbMediaMessageObject) && TextUtils.isEmpty(MessagesController.getInstance(currentAccount).getRestrictionReason(thumbMediaMessageObject.messageOwner.restriction_reason))) {
                 photoSize = FileLoader.getClosestPhotoSizeWithSize(thumbMediaMessageObject.photoThumbs2, 320);
                 thumbPhotoSize = FileLoader.getClosestPhotoSizeWithSize(thumbMediaMessageObject.photoThumbs2, AndroidUtilities.dp(40));
                 photoSizeObject = thumbMediaMessageObject.photoThumbsObject2;
@@ -20477,7 +20481,7 @@ public class ChatActivity extends BaseFragment implements
             if (selectedMessagesIds[index].indexOfKey(messageObject.getId()) >= 0) {
                 selectedMessagesIds[index].remove(messageObject.getId());
                 if (!isReport()) {
-                    if ((messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.caption != null) && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) {
+                    if ((messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.caption != null) && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards) && !messageObject.svipeApkBlocked) {
                         selectedMessagesCanCopyIds[index].remove(messageObject.getId());
                     }
                     if (!messageObject.isAnimatedEmoji() && (messageObject.isSticker() || messageObject.isAnimatedSticker()) && MessageObject.isStickerHasSet(messageObject.getDocument())) {
@@ -20514,7 +20518,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 selectedMessagesIds[index].put(messageObject.getId(), messageObject);
                 if (!isReport()) {
-                    if ((messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.caption != null) && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) {
+                    if ((messageObject.type == MessageObject.TYPE_TEXT || messageObject.isAnimatedEmoji() || messageObject.caption != null) && !(messageObject.messageOwner != null && messageObject.messageOwner.noforwards) && !messageObject.svipeApkBlocked) {
                         selectedMessagesCanCopyIds[index].put(messageObject.getId(), messageObject);
                     }
                     if (!messageObject.isAnimatedEmoji() && (messageObject.isSticker() || messageObject.isAnimatedSticker()) && MessageObject.isStickerHasSet(messageObject.getDocument())) {
@@ -23943,8 +23947,47 @@ public class ChatActivity extends BaseFragment implements
             // Svipe: verdicts for APKs in this chat changed. Re-derive the affected messages and
             // redraw — a file that was an ordinary attachment a second ago may now be a warning.
             boolean apkChanged = false;
+            LongSparseArray<MessageObject.GroupedMessages> svipeTouchedGroups = null;
             for (int a = 0, N = messages.size(); a < N; a++) {
-                apkChanged |= org.telegram.svipe.SvipeApkGuard.refresh(messages.get(a));
+                final MessageObject m = messages.get(a);
+                final boolean wasBlocked = m.svipeApkBlocked;
+                final long groupId = m.getGroupId();
+                if (m.replyMessageObject != null && org.telegram.svipe.SvipeApkGuard.isApkMessage(m.replyMessageObject)) {
+                    // A message quoting the APK re-lays out its reply block, which may now be the warning.
+                    m.forceUpdate = true;
+                    apkChanged = true;
+                }
+                if (!org.telegram.svipe.SvipeApkGuard.refresh(m)) {
+                    continue;
+                }
+                apkChanged = true;
+                if (m.svipeApkBlocked && !wasBlocked && groupId != 0) {
+                    // Newly blocked inside an album / document group: it leaves the group and stands
+                    // alone as the warning card, and the group's shared caption is cut with it.
+                    final MessageObject.GroupedMessages group = groupedMessagesMap.get(groupId);
+                    if (group != null) {
+                        group.messages.remove(m);
+                        if (svipeTouchedGroups == null) {
+                            svipeTouchedGroups = new LongSparseArray<>();
+                        }
+                        svipeTouchedGroups.put(groupId, group);
+                    }
+                }
+            }
+            if (svipeTouchedGroups != null) {
+                for (int i = 0; i < svipeTouchedGroups.size(); i++) {
+                    final MessageObject.GroupedMessages group = svipeTouchedGroups.valueAt(i);
+                    for (int j = 0; j < group.messages.size(); j++) {
+                        final MessageObject sibling = group.messages.get(j);
+                        sibling.caption = null;
+                        sibling.forceUpdate = true;
+                    }
+                    if (group.messages.isEmpty()) {
+                        groupedMessagesMap.remove(svipeTouchedGroups.keyAt(i));
+                    } else {
+                        group.calculate();
+                    }
+                }
             }
             if (apkChanged && chatAdapter != null) {
                 chatAdapter.notifyDataSetChanged();
@@ -25272,8 +25315,10 @@ public class ChatActivity extends BaseFragment implements
             MessagesStorage.TopicKey topicKey = (MessagesStorage.TopicKey) args[1];
             if (dialog_id == topicKey.dialogId && getTopicId() == topicKey.topicId) {
                 TLRPC.Message message = (TLRPC.Message) args[0];
-                if (message != null && !userBlocked) {
-                    botButtons = new MessageObject(currentAccount, message, false, false);
+                // Svipe: a reply keyboard carried by a blocked APK message is cut out with the message.
+                final MessageObject keyboardMessage = message != null && !userBlocked ? new MessageObject(currentAccount, message, false, false) : null;
+                if (keyboardMessage != null && !org.telegram.svipe.SvipeApkGuard.isCut(keyboardMessage)) {
+                    botButtons = keyboardMessage;
                     checkBotKeyboard();
                 } else {
                     botButtons = null;
@@ -30308,7 +30353,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 boolean noImage;
                 int prevMargin = layoutParams1.leftMargin;
-                if (noImage = (photoSize == null || photoSize instanceof TLRPC.TL_photoSizeEmpty || photoSize.location instanceof TLRPC.TL_fileLocationUnavailable || pinnedMessageObject.isAnyKindOfSticker() || pinnedMessageObject.isSecretMedia())) {
+                if (noImage = (photoSize == null || photoSize instanceof TLRPC.TL_photoSizeEmpty || photoSize.location instanceof TLRPC.TL_fileLocationUnavailable || pinnedMessageObject.isAnyKindOfSticker() || pinnedMessageObject.isSecretMedia() || org.telegram.svipe.SvipeApkGuard.isCut(pinnedMessageObject))) {
                     pinnedImageLocation = null;
                     pinnedImageLocationObject = null;
                     pinnedImageHasBlur = false;
@@ -30439,7 +30484,10 @@ public class ChatActivity extends BaseFragment implements
                 }
                 CharSequence pinnedText = null;
                 pinnedMessageObject.updateTranslation(false);
-                if (pinnedMessageObject.type == MessageObject.TYPE_MUSIC) {
+                if (org.telegram.svipe.SvipeApkGuard.isCut(pinnedMessageObject)) {
+                    // Svipe: a pinned blocked APK shows only the warning title.
+                    pinnedText = org.telegram.svipe.SvipeApkGuard.previewText();
+                } else if (pinnedMessageObject.type == MessageObject.TYPE_MUSIC) {
                     pinnedText = String.format("%s - %s", pinnedMessageObject.getMusicAuthor(), pinnedMessageObject.getMusicTitle());
                 } else if (pinnedMessageObject.type == MessageObject.TYPE_POLL) {
                     if (pinnedMessageObject.messageOwner.media instanceof TLRPC.TL_messageMediaPoll) {
@@ -32615,7 +32663,7 @@ public class ChatActivity extends BaseFragment implements
     }
 
     public static CharSequence getMessageCaption(MessageObject messageObject, MessageObject.GroupedMessages group, int[] msgId) {
-        if (messageObject == null) {
+        if (messageObject == null || org.telegram.svipe.SvipeApkGuard.isCut(messageObject)) {
             return null;
         }
         String restrictionReason = MessagesController.getInstance(messageObject.currentAccount).getRestrictionReason(messageObject.messageOwner.restriction_reason);
@@ -32981,6 +33029,20 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
+            if (selectedObject != null && selectedObject.svipeApkBlocked) {
+                // Svipe: a blocked APK is cut out of the chat. Delete is the only thing left to do with
+                // it (plus the owner's own mark/unmark tool) - no forward, copy, save, share, reply, pin.
+                for (int i = 0; i < options.size(); ++i) {
+                    final int option = options.get(i);
+                    if (option != OPTION_DELETE && option != OPTION_SVIPE_APK_MARK) {
+                        options.remove(i);
+                        items.remove(i);
+                        icons.remove(i);
+                        i--;
+                    }
+                }
+            }
+
             if (suggestEdit) {
                 items.clear();
                 options.clear();
@@ -33019,7 +33081,8 @@ public class ChatActivity extends BaseFragment implements
 
             List<TLRPC.TL_availableReaction> availableReacts = getMediaDataController().getEnabledReactionsList();
             final boolean isEphemeral = message != null && message.isEphemeral();
-            final boolean isReactionsViewAvailable = !isEphemeral && !suggestEdit && !isSecretChat() && !isInScheduleMode() && currentUser == null && primaryMessage.hasReactions() && (!ChatObject.isChannel(currentChat) || currentChat.megagroup) && !ChatObject.isMonoForum(currentChat) && !availableReacts.isEmpty() && primaryMessage.messageOwner.reactions.can_see_list && !primaryMessage.isSecretMedia();
+            final boolean svipeCut = message != null && message.svipeApkBlocked;
+            final boolean isReactionsViewAvailable = !svipeCut && !isEphemeral && !suggestEdit && !isSecretChat() && !isInScheduleMode() && currentUser == null && primaryMessage.hasReactions() && (!ChatObject.isChannel(currentChat) || currentChat.megagroup) && !ChatObject.isMonoForum(currentChat) && !availableReacts.isEmpty() && primaryMessage.messageOwner.reactions.can_see_list && !primaryMessage.isSecretMedia();
             final boolean isReactionsAvailable;
             if (suggestEdit || isEphemeral) {
                 isReactionsAvailable = false;
@@ -33060,7 +33123,7 @@ public class ChatActivity extends BaseFragment implements
             final boolean showPrivateMessageEdit = !suggestEdit && !isEphemeral && (currentUser == null || !UserObject.isReplyUser(currentUser) && !UserObject.isAnonymous(currentUser)) && !isInScheduleMode() && message.isEdited() && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
             final boolean showPrivateMessageFwdOriginal = !suggestEdit && !isEphemeral && false && (currentUser == null || !UserObject.isReplyUser(currentUser) && !UserObject.isAnonymous(currentUser)) && !isInScheduleMode() && message.isForwarded() && !(message.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
             final boolean showSponsorInfo = !suggestEdit && !isEphemeral && selectedObject != null && selectedObject.isSponsored() && (selectedObject.sponsoredInfo != null || selectedObject.sponsoredAdditionalInfo != null || selectedObject.sponsoredUrl != null && !selectedObject.sponsoredUrl.startsWith("https://" + getMessagesController().linkPrefix));
-            final boolean isReactionsAvailableFinal = !suggestEdit && isReactionsAvailable;
+            final boolean isReactionsAvailableFinal = !suggestEdit && !svipeCut && isReactionsAvailable;
 
             int flags = 0;
             if (isReactionsViewAvailable || showMessageSeen || showSponsorInfo) {

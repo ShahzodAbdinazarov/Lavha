@@ -1128,6 +1128,9 @@ public class FilteredSearchView extends FrameLayout implements Theme.Colorable, 
             uiCallback.toggleItemSelection(message, view, a);
             return;
         }
+        if (org.telegram.svipe.SvipeApkGuard.isBlockedMessage(message)) {
+            return; // Svipe: a blocked APK found by search opens and downloads nothing
+        }
         if (view instanceof DialogCell) {
             uiCallback.goToMessage(message);
             return;

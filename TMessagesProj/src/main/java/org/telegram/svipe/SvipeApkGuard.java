@@ -238,6 +238,67 @@ public final class SvipeApkGuard {
         return verdict(messageObject) == MALICIOUS;
     }
 
+    /**
+     * True when this exact document is already known malware — from cache only, no lookup queued.
+     * For the paths that hold a bare document rather than a chat message: downloads, shared media,
+     * search results. Those are never the first place a file is seen, so the cache already knows.
+     */
+    public static boolean isBlockedDoc(TLRPC.Document doc) {
+        if (doc == null || !isApk(doc)) {
+            return false;
+        }
+        load();
+        synchronized (verdicts) {
+            final Integer v = verdicts.get(doc.id);
+            return v != null && v == MALICIOUS;
+        }
+    }
+
+    /** Album / document-group ids that carried a blocked APK: the group's shared caption is cut too. */
+    private static final Set<Long> blockedGroups =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    /** Called by MessageObject the moment a message is turned into the warning card. */
+    public static void noteBlocked(MessageObject messageObject) {
+        if (messageObject != null && messageObject.messageOwner != null
+                && messageObject.messageOwner.grouped_id != 0) {
+            blockedGroups.add(messageObject.messageOwner.grouped_id);
+        }
+    }
+
+    /** A clean sibling of a blocked APK in the same album / document group. */
+    public static boolean inBlockedGroup(MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null) {
+            return false;
+        }
+        final long g = messageObject.messageOwner.grouped_id;
+        return g != 0 && blockedGroups.contains(g);
+    }
+
+    /**
+     * True when NOTHING of this message's own content may be shown: either it is the blocked APK
+     * itself, or it shares a group (and so a caption) with one. Cheap: flags and a set lookup only.
+     */
+    public static boolean isCut(MessageObject messageObject) {
+        return messageObject != null && (messageObject.svipeApkBlocked
+                || isBlockedDoc(messageObject.getDocument()) || inBlockedGroup(messageObject));
+    }
+
+    /**
+     * True when this message IS a blocked APK (not merely a sibling of one). For lists of files —
+     * shared media, search, downloads — where a clean sibling should still look like itself.
+     */
+    public static boolean isBlockedMessage(MessageObject messageObject) {
+        return messageObject != null && (messageObject.svipeApkBlocked
+                || isBlockedDoc(messageObject.getDocument()));
+    }
+
+    /** The one line that stands for a blocked message wherever a preview of it is drawn. */
+    public static String previewText() {
+        return "🛡 " + org.telegram.messenger.LocaleController.getString(
+                org.telegram.messenger.R.string.SvipeApkBlockedTitle);
+    }
+
     /** True when the file stays reachable but the message has to carry a warning line. */
     public static boolean needsCaution(MessageObject messageObject) {
         final int v = verdict(messageObject);
@@ -438,6 +499,9 @@ public final class SvipeApkGuard {
         }
         messageObject.updateMessageText();
         messageObject.setType();
+        // The caption is cut while blocked (generateCaption returns null for it) and rebuilt when not.
+        messageObject.caption = null;
+        messageObject.generateCaption();
         if (messageObject.isRestrictedMessage) {
             // Now a text bubble, and a text bubble with no layout blocks draws as an empty one.
             messageObject.applyNewText(messageObject.messageText);

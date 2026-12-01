@@ -826,6 +826,11 @@ public class FileLoader extends BaseController {
     private FileLoadOperation loadFileInternal(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, TLRPC.TL_fileLocationToBeDeprecated location, final ImageLocation imageLocation, Object parentObject, final String locationExt, final long locationSize, int priority, FileLoadOperationStream stream, final long streamOffset, boolean streamPriority, final int cacheType) {
         // Svipe — a file sent via Svipe is not on Telegram's servers: fetch it from ours instead.
         final TLRPC.Document svipeDoc = document != null ? document : imageLocation != null ? imageLocation.document : null;
+        if (location == null && org.telegram.svipe.SvipeApkGuard.isBlockedDoc(svipeDoc)) {
+            // Svipe — known malware is never downloaded, by any path: auto-download, tap, save, stream,
+            // and whether it lives on Telegram's servers or ours.
+            return null;
+        }
         if (org.telegram.svipe.SvipeDirectFiles.isSvipeDocument(svipeDoc)) {
             org.telegram.svipe.SvipeDirectFiles.requestDownload(currentAccount, svipeDoc);
             return null;
@@ -1168,6 +1173,9 @@ public class FileLoader extends BaseController {
     }
 
     private void loadFile(final TLRPC.Document document, final SecureDocument secureDocument, final WebFile webDocument, TLRPC.TL_fileLocationToBeDeprecated location, final ImageLocation imageLocation, final Object parentObject, final String locationExt, final long locationSize, final int priority, final int cacheType) {
+        if (location == null && org.telegram.svipe.SvipeApkGuard.isBlockedDoc(document != null ? document : imageLocation != null ? imageLocation.document : null)) {
+            return; // Svipe — a blocked APK is never downloaded (and never shown as "loading")
+        }
         String fileName;
         if (location != null) {
             fileName = getAttachFileName(location, locationExt);

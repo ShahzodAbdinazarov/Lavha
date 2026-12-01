@@ -496,6 +496,18 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
             }
         }
 
+        if (org.telegram.svipe.SvipeApkGuard.isBlockedMessage(messageObject)) {
+            // Svipe: a blocked APK keeps its row in file lists (so pages and counts stay right) but loses
+            // its name, icon, thumbnail and caption: only the warning title is left.
+            nameTextView.setText(org.telegram.svipe.SvipeApkGuard.previewText());
+            extTextView.setText("");
+            thumbImageView.setVisibility(INVISIBLE);
+            thumbImageView.setImageBitmap(null);
+            caption = null;
+            if (captionTextView != null) {
+                captionTextView.setVisibility(View.GONE);
+            }
+        }
         setWillNotDraw(!needDivider);
         progressView.setProgress(0, false);
         updateFileExistIcon(animated);
@@ -534,7 +546,7 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
             transition.setInterpolator(CubicBezierInterpolator.DEFAULT);
             TransitionManager.beginDelayedTransition(this, transition);
         }
-        if (message != null && message.messageOwner.media != null) {
+        if (message != null && message.messageOwner.media != null && !org.telegram.svipe.SvipeApkGuard.isBlockedMessage(message)) {
             loaded = false;
             if (message.attachPathExists || message.mediaExists || !drawDownloadIcon) {
                 statusImageView.setVisibility(INVISIBLE);

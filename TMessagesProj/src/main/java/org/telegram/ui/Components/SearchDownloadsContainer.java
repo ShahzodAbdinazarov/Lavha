@@ -134,6 +134,9 @@ public class SearchDownloadsContainer extends FrameLayout implements Notificatio
                 return;
             }
 
+            if (org.telegram.svipe.SvipeApkGuard.isBlockedMessage(messageObject)) {
+                return; // Svipe: a blocked APK in Downloads opens and re-downloads nothing
+            }
             if (view instanceof Cell) {
                 SharedDocumentCell cell = ((Cell) view).sharedDocumentCell;
                 MessageObject message = cell.getMessage();
