@@ -1,6 +1,6 @@
 # JDK 21, not 17: gradle/gradle-daemon-jvm.properties pins the daemon to Java 21, so the image has
 # to actually contain a Java 21 or every task here fails to start. Keep the two in sync.
-FROM gradle:8.13.0-jdk21
+FROM gradle:9.9.2-jdk21
 
 ENV ANDROID_SDK_URL https://dl.google.com/android/repository/commandlinetools-linux-7302050_latest.zip
 ENV ANDROID_API_LEVEL android-36
@@ -50,9 +50,7 @@ CMD mkdir -p /home/source/TMessagesProj/build/outputs/apk && \
     mkdir -p /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_App \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppHuawei \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppStandalone && \
-    tar -C /home/source \
-        --exclude=./.git --exclude=.cxx --exclude=build --exclude=.gradle --exclude=./local.properties \
-        -cf - . | tar -C /home/gradle -xf - && \
+    cp -R /home/source/. /home/gradle && \
     cd /home/gradle && \
     gradle --parallel \
         :TMessagesProj_App:bundleBundleAfatRelease \

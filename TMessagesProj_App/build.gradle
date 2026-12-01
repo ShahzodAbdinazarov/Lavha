@@ -39,22 +39,20 @@ dependencies {
 }
 
 android {
-    compileSdkVersion 36
+    compileSdk 36
     buildToolsVersion '36.0.0'
 
     defaultConfig.applicationId = APP_PACKAGE
     defaultConfig.manifestPlaceholders = ['MAPS_API_KEY': svipeMapsApiKey()]
 
 
-    lintOptions {
-        disable 'MissingTranslation'
-        disable 'ExtraTranslation'
-        disable 'BlockedPrivateApi'
+    lint {
+        disable += ['MissingTranslation', 'ExtraTranslation', 'BlockedPrivateApi']
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
 
         coreLibraryDesugaringEnabled true
     }
@@ -81,7 +79,7 @@ android {
         }
     }
 
-    packagingOptions {
+    packaging {
         jniLibs {
             useLegacyPackaging = true
         }
@@ -130,7 +128,7 @@ android {
         }
     }
 
-    flavorDimensions "minApi"
+    flavorDimensions = ["minApi"]
 
     productFlavors {
         bundleAfat {
@@ -138,19 +136,13 @@ android {
                 abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
             }
             // Play's automatic protection refuses a bundle below API 24. The direct-download build
-            // (afat, svipe.uz) keeps 21, so Android 5-6 phones still have a way in.
-            minSdkVersion 24
-            ext {
-                abiVersionCode = 1
-            }
+            // (afat, svipe.uz) keeps 23, so Android 6 phones still have a way in.
+            minSdk 24
             buildConfigField "boolean", "BUNDLE", "true"
         }
         afat {
             ndk {
                 abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
-            }
-            ext {
-                abiVersionCode = 9
             }
             buildConfigField "boolean", "BUNDLE", "false"
         }
@@ -176,29 +168,9 @@ android {
 
     defaultConfig.versionCode = Integer.parseInt(APP_VERSION_CODE)
 
-    applicationVariants.all { variant ->
-        variant.outputs.all { output ->
-            outputFileName = "app.apk"
-            // Play App Bundle (bundleAfat): keep a clean versionCode (Play handles ABI splits).
-            // Direct-download APKs keep the *10+abi marker so per-ABI APKs stay distinct/ordered.
-            if (variant.productFlavors.get(0).name == "bundleAfat") {
-                output.versionCodeOverride = defaultConfig.versionCode
-            } else {
-                output.versionCodeOverride = defaultConfig.versionCode * 10 + variant.productFlavors.get(0).abiVersionCode
-            }
-        }
-    }
-
-    variantFilter { variant ->
-        def names = variant.flavors*.name
-        if (variant.buildType.name != "release" && !names.contains("afat")) {
-            setIgnore(true)
-        }
-    }
-
     defaultConfig {
-        minSdkVersion 23
-        targetSdkVersion 36
+        minSdk 23
+        targetSdk 36
         versionName APP_VERSION_NAME
         ndkVersion "27.2.12479018"
 
@@ -220,9 +192,14 @@ android {
     }
     namespace 'org.telegram.messenger.regular'
 
-    lintOptions {
-        checkReleaseBuilds false
+    lint {
+        checkReleaseBuilds = false
     }
+}
+
+// Version code digit by flavor and the variant filter are in TelegramBuildAppPlugin.
+telegramApp {
+    apkName = "app.apk"
 }
 
 apply plugin: 'com.google.gms.google-services'
