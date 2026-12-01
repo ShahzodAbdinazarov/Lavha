@@ -312,6 +312,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         otherItem = menu.addItem(1, R.drawable.ic_ab_other);
         otherItem.setContentDescription(getString(R.string.AccDescrMoreOptions));
         otherItem.addSubItem(2, R.drawable.msg_leave, getString(R.string.LogOut));
+        // Svipe: as a main tab, the tabs the user hid, one tap away.
+        if (hasMainTabs) {
+            org.telegram.svipe.SvipeMainTabs.addSubItems(otherItem, this);
+        }
 
         search = new ProfileActivity.SearchAdapter(this, context) {
             @Override
@@ -609,6 +613,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public void onResume() {
+        if (hasMainTabs && otherItem != null) {
+            org.telegram.svipe.SvipeMainTabs.syncSubItems(otherItem, this);
+        }
         super.onResume();
         if (listView.adapter != null) {
             listView.adapter.update(false);

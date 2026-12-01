@@ -758,9 +758,13 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		otherItem = menu.addItem(10, R.drawable.ic_ab_other);
 		otherItem.setContentDescription(getString(R.string.AccDescrMoreOptions));
 		otherItem.addSubItem(hide_calls_tab, R.drawable.msg_archive_hide, getString(R.string.HideCallTab));
-		otherItem.setSubItemShown(hide_calls_tab, getMessagesController().callsTabShown());
+		otherItem.setSubItemShown(hide_calls_tab, canHideCallsTab());
 		otherItem.addSubItem(delete_all, R.drawable.msg_delete, getString(R.string.DeleteAllCalls))
 			.setColors(getThemedColor(Theme.key_text_RedRegular), getThemedColor(Theme.key_text_RedRegular));
+		// Svipe: as a main tab, the tabs the user hid, one tap away.
+		if (hasMainTabs) {
+			org.telegram.svipe.SvipeMainTabs.addSubItems(otherItem, this);
+		}
 
 		listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
 		listView.setCaptureSectionsDecoratorAllowed(true);
@@ -888,7 +892,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 		if (hasActiveCalls || hasCalls) {
 			items.add(UItem.asButton(ID_CREATE_CALL, R.drawable.menu_call_create, getString(R.string.GroupCallCreate2)).accent());
-			if (!getUserConfig().showCallsTab && !getMessagesController().newsFeedAllowed()) { // with News there is no Calls tab to show
+			if (!org.telegram.svipe.SvipeMainTabs.isVisible(currentAccount, org.telegram.svipe.SvipeMainTabs.CALLS)) { // Svipe: whether Calls is a tab is the user's tab layout
 				items.add(UItem.asButton(ID_SHOW_IN_MAIN_TABS, R.drawable.menu_add_tab_24, getString(R.string.GroupCallShowInMainTabs)).accent());
 			}
 			items.add(UItem.asShadow(null));
@@ -1349,6 +1353,12 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	@Override
 	public void onResume() {
+		if (otherItem != null) {
+			otherItem.setSubItemShown(hide_calls_tab, canHideCallsTab());
+			if (hasMainTabs) {
+				org.telegram.svipe.SvipeMainTabs.syncSubItems(otherItem, this);
+			}
+		}
 		super.onResume();
 		if (listView != null) {
 			listView.adapter.update(true);
@@ -1853,15 +1863,25 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		}));
 	}
 
+	/** Svipe: Calls can be taken out of the tabs while it is one of them, and not when it is the last. */
+	private boolean canHideCallsTab() {
+		return hasMainTabs && org.telegram.svipe.SvipeMainTabs.isVisible(currentAccount, org.telegram.svipe.SvipeMainTabs.CALLS)
+			&& org.telegram.svipe.SvipeMainTabs.visibleKinds(currentAccount).length > 1;
+	}
+
 	private void setCallsTabVisible(boolean visible) {
-		if (visible == getUserConfig().showCallsTab) {
+		// Svipe: the Calls tab is a switch of the user's tab layout (SvipeMainTabs), kept in step with
+		// upstream's showCallsTab flag.
+		if (!org.telegram.svipe.SvipeMainTabs.setVisible(currentAccount, org.telegram.svipe.SvipeMainTabs.CALLS, visible)) {
 			return;
 		}
-
 		getUserConfig().setShowCallsTab(visible);
 		listView.adapter.update(true);
 		if (otherItem != null) {
-			otherItem.setSubItemShown(hide_calls_tab, getMessagesController().callsTabShown());
+			otherItem.setSubItemShown(hide_calls_tab, canHideCallsTab());
+			if (hasMainTabs) {
+				org.telegram.svipe.SvipeMainTabs.syncSubItems(otherItem, this);
+			}
 		}
 		NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
 	}

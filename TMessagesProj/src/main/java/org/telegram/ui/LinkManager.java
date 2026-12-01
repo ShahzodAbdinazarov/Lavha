@@ -429,7 +429,10 @@ public class LinkManager {
 
             if (mainFragment != null) {
                 if ("search".equalsIgnoreCase(second)) {
-                    mainFragment.viewPager.scrollToPosition(2);
+                    // Svipe: the Video (search) tab, or that screen on its own when the user hid it.
+                    if (!mainFragment.selectKind(org.telegram.svipe.SvipeMainTabs.VIDEO)) {
+                        org.telegram.svipe.SvipeMainTabs.open(mainFragment, org.telegram.svipe.SvipeMainTabs.VIDEO);
+                    }
                     return true;
                 }
             }

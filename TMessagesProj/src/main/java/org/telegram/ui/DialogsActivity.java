@@ -495,6 +495,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     }
 
     private FragmentSearchField fragmentSearchField;
+    private ActionBarMenuItem svipeTabsMore;
     private SearchTextWatcher fragmentSearchFieldWatcher;
     // Search-history (Svipe Search tab only): one visit's query variants + the tapped result, reported
     // to the backend. Everything is gated on isSvipeSearchSection() so the normal Chats search is never
@@ -3241,6 +3242,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             speedItem.setOnClickListener(v -> showDialog(new PremiumFeatureBottomSheet(DialogsActivity.this, PremiumPreviewFragment.PREMIUM_FEATURE_DOWNLOAD_SPEED, true)));
 
             fragmentSearchField.addAdditionalIcon(speedItem);
+            fragmentSearchField.updateColors();
+        }
+        // Svipe: the Video tab's top is only this pill, so its ⋮ with the hidden tabs lives in it.
+        if (isSvipeSearchSection() && hasMainTabs) {
+            svipeTabsMore = org.telegram.svipe.SvipeMainTabs.createPillMoreItem(context, this);
+            fragmentSearchField.addAdditionalIcon(svipeTabsMore);
             fragmentSearchField.updateColors();
         }
 
@@ -7130,6 +7137,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onResume() {
+        org.telegram.svipe.SvipeMainTabs.updateMoreButton(svipeTabsMore, this);
         super.onResume();
         // Svipe: keep the indexed-channel set warm + redraw the badges when it changes.
         org.telegram.svipe.SvipeChannelIndex.ensureLoaded(currentAccount);
@@ -13946,6 +13954,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return;
         }
 
+        // Svipe: the tabs the user hid from the bottom bar, first, one tap away. Contacts, Calls and
+        // Settings below then stand aside for the ones listed here, so nothing is offered twice.
+        final java.util.ArrayList<Integer> svipeHiddenTabs = hasMainTabs
+            ? org.telegram.svipe.SvipeMainTabs.hiddenKinds(currentAccount) : new java.util.ArrayList<>();
+        if (hasMainTabs && org.telegram.svipe.SvipeMainTabs.addTo(io, this) > 0) {
+            io.addGap();
+        }
+        final boolean svipeContactsListed = svipeHiddenTabs.contains(org.telegram.svipe.SvipeMainTabs.CONTACTS)
+            || svipeHiddenTabs.contains(org.telegram.svipe.SvipeMainTabs.NEWS) && !getMessagesController().newsFeedAllowed();
+
         final boolean isCurrentThemeDark;
         if (resourceProvider != null) {
             isCurrentThemeDark = resourceProvider.isDark();
@@ -13988,12 +14006,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             });
         });
         io.addGap();
-        io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
-            presentFragment(new ContactsActivity(null));
-        });
-        io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
-            presentFragment(new CallLogActivity());
-        });
+        if (!svipeContactsListed) {
+            io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
+                presentFragment(new ContactsActivity(null));
+            });
+        }
+        if (!svipeHiddenTabs.contains(org.telegram.svipe.SvipeMainTabs.CALLS)) {
+            io.add(R.drawable.msg_calls, getString(R.string.Calls), () -> {
+                presentFragment(new CallLogActivity());
+            });
+        }
         io.addGap();
         io.add(R.drawable.outline_groups_24, getString(R.string.NewGroup), () -> {
             Bundle args = new Bundle();
@@ -14050,7 +14072,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             io.addBot(entry, () -> getMessagesController().openApp(DialogsActivity.this, svipeBot, null, getClassGuid(), null),
                     () -> org.telegram.svipe.SvipeSideMenu.get(currentAccount).confirmRemove(getParentActivity(), svipeBot, null));
         }
-        if (getMessagesController().callsTabShown()) {
+        if (!hasMainTabs && getMessagesController().callsTabShown()) { // Svipe: as a tab, a hidden Settings is listed above
             io.add(R.drawable.msg_settings_old, getString(R.string.Settings), () -> {
                 presentFragment(new SettingsActivity());
             });

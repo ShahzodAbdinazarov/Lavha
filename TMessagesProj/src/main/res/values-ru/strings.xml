@@ -784,4 +784,10 @@
     <string name="SvipeApkSentViaSvipe">APK-файл отправляется через Svipe.</string>
     <string name="SvipeApkDownloadingForSvipe">APK-файл скачивается, чтобы отправить его через Svipe.</string>
     <string name="SvipeApkDownloadFailed">Не удалось скачать APK-файл, поэтому он не отправлен.</string>
+    <string name="SvipeMainTabs">Нижние вкладки</string>
+    <string name="SvipeMainTabsHeader">Вкладки в нижней панели</string>
+    <string name="SvipeMainTabsInfo">Выключите вкладку, чтобы скрыть её из нижней панели: скрытые вкладки остаются в меню ⋮ вверху каждой вкладки. Чтобы изменить порядок, перетащите ≡.</string>
+    <string name="SvipeMainTabsLastOne">В нижней панели должна остаться хотя бы одна вкладка.</string>
+    <string name="SvipeMainTabsTelegram">Вкладки как в Telegram</string>
+    <string name="SvipeMainTabsSvipe">Вкладки как в Svipe</string>
 </resources>

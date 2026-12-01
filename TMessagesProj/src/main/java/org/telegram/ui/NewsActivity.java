@@ -110,6 +110,27 @@ import java.util.List;
 
 public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFragmentDelegate, NotificationCenter.NotificationCenterDelegate, WindowAnimatedInsetsProvider.Listener {
 
+    // Svipe: a tab of the main tabs, or (the tab hidden by the user) a screen of its own with a back
+    // button, opened from the hidden tabs in a tab's ⋮ menu.
+    private final boolean hasMainTabs;
+    private static final int SVIPE_TABS_MORE = 2;
+    private org.telegram.ui.ActionBar.SimpleActionBarMenuItem svipeTabsMore;
+
+    public NewsActivity() {
+        this(null);
+    }
+
+    public NewsActivity(android.os.Bundle args) {
+        super(args);
+        hasMainTabs = args != null && args.getBoolean("hasMainTabs", false);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        org.telegram.svipe.SvipeMainTabs.syncMoreItem(svipeTabsMore, this);
+    }
+
     private GlassSourceColor saveInterestsBlurSource;
 
     @Override
@@ -236,12 +257,17 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) {
                 if (id == MODE_TOGGLE) setExpandedMode(!expandedMode);
+                else if (id == -1) finishFragment();
             }
         });
+        if (!hasMainTabs) {
+            simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
+        }
         SimpleActionBarMenu menu = simpleActionBar.createMenu();
         headerMenu = menu;
         // One button in the corner island: it shows the mode a tap switches to.
         modeToggle = menu.addItem(MODE_TOGGLE, expandedMode ? R.drawable.news_compact : R.drawable.news_expanded);
+        svipeTabsMore = hasMainTabs ? org.telegram.svipe.SvipeMainTabs.addMoreItem(menu, SVIPE_TABS_MORE, this) : null;
         updateModeToggle(false);
         FrameLayout root = new FrameLayout(context) {
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -1519,8 +1545,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private void telemetryTick() {
         MainTabsActivity tabs = null;
         if (getParentLayout() != null) for (BaseFragment f : getParentLayout().getFragmentStack()) if (f instanceof MainTabsActivity) tabs = (MainTabsActivity) f;
-        boolean selected = tabs != null && tabs.getCurrentVisibleFragment() == this;
-        boolean visible = FeedReports.isVisible(tabs) && !FeedReports.hasDialog(this), active = selected && visible; // News's own dialogs too
+        // On its own (its tab hidden), News is selected while it is open and visible as a screen of its own.
+        boolean selected = hasMainTabs ? tabs != null && tabs.getCurrentVisibleFragment() == this : true;
+        boolean visible = FeedReports.isVisible(hasMainTabs ? tabs : this) && !FeedReports.hasDialog(this), active = selected && visible; // News's own dialogs too
         boolean viewer = PhotoViewer.hasInstance() && PhotoViewer.getInstance().isVisible();
         timed.tick(visible, active, viewer, FeedReports.top(this));
         if (!selected && wasSelected) timed.end();

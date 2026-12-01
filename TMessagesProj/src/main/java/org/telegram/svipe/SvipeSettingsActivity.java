@@ -34,6 +34,7 @@ public class SvipeSettingsActivity extends BaseFragment {
     private ListAdapter adapter;
 
     // Group A: the archive / sync settings that carry a live value label.
+    private int mainTabsRow;
     private int avatarRow;
     private int msgSyncRow;
     private int recentActionsRow;
@@ -50,6 +51,7 @@ public class SvipeSettingsActivity extends BaseFragment {
 
     private void updateRows() {
         rowCount = 0;
+        mainTabsRow = rowCount++;
         avatarRow = rowCount++;
         msgSyncRow = rowCount++;
         recentActionsRow = rowCount++;
@@ -101,7 +103,9 @@ public class SvipeSettingsActivity extends BaseFragment {
     }
 
     private void onRowClick(int position) {
-        if (position == avatarRow) {
+        if (position == mainTabsRow) {
+            presentFragment(new SvipeMainTabsActivity());
+        } else if (position == avatarRow) {
             presentFragment(new SvipeAvatarSettingsActivity());
         } else if (position == msgSyncRow) {
             presentFragment(new SvipeMessageSyncSettingsActivity());
@@ -149,7 +153,7 @@ public class SvipeSettingsActivity extends BaseFragment {
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
             int position = holder.getAdapterPosition();
-            return position == avatarRow || position == msgSyncRow || position == recentActionsRow || position == musicHistoryRow
+            return position == mainTabsRow || position == avatarRow || position == msgSyncRow || position == recentActionsRow || position == musicHistoryRow
                     || position == reelsHistoryRow || position == backgroundPlayRow
                     || position == numberHistoryRow || position == blockedChannelsRow || position == apkViaSvipeRow;
         }
@@ -204,7 +208,9 @@ public class SvipeSettingsActivity extends BaseFragment {
                 return;
             }
             TextSettingsCell cell = (TextSettingsCell) holder.itemView;
-            if (position == avatarRow) {
+            if (position == mainTabsRow) {
+                cell.setText(LocaleController.getString(R.string.SvipeMainTabs), true);
+            } else if (position == avatarRow) {
                 cell.setTextAndValue(LocaleController.getString(R.string.SvipeAvatarArchive),
                         SvipeAvatarSettingsActivity.visibilityLabel(SvipeConfig.getAvatarVisibility(currentAccount)), true);
             } else if (position == msgSyncRow) {

@@ -55,6 +55,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.svipe.SvipeMainTabs;
 import org.telegram.svipe.SvipeMusicWarmer;
 import org.telegram.svipe.SvipePerf;
 import org.telegram.svipe.SvipeReelWarmer;
@@ -102,24 +103,29 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
-    public static final int TABS_COUNT = 5;
-    private static final int POSITION_CHATS = 0;
-    private static final int POSITION_REELS = 1;
-    private static final int POSITION_SEARCH = 2;
-    private static final int POSITION_CALLS_OR_MUSIC = 3;
-    private static final int POSITION_PROFILE = 4;
+    // Svipe: the tabs are the user's own (SvipeMainTabs, Settings -> Svipe -> Bottom tabs): any of
+    // Chats, Lavha, Video, Music, News (or Contacts), Contacts, Calls, Settings, Profile, in any order.
+    // A page's position is its place in {@link #kinds}; the tab views are indexed by kind.
+    private static final int INDEX_CHATS = SvipeMainTabs.CHATS;
+    private static final int INDEX_CALLS = SvipeMainTabs.CALLS;
+    private static final int INDEX_CONTACTS = SvipeMainTabs.CONTACTS;
+    private static final int INDEX_NEWS = SvipeMainTabs.NEWS;
+    private static final int INDEX_PROFILE = SvipeMainTabs.PROFILE;
 
-    private static final int INDEX_CHATS = 0;
-    private static final int INDEX_REELS = 1;
-    private static final int INDEX_SEARCH = 2;
-    private static final int INDEX_MUSIC = 3;
-    private static final int INDEX_CALLS = 4;
-    private static final int INDEX_PROFILE = 5;
+    /** The shown tabs, by position. Never empty. */
+    private int[] kinds = new int[] { SvipeMainTabs.CHATS };
+    /** What the News slot is now: News, or Contacts (the news_feed config keeps News from the user). */
+    private boolean newsTabShown;
 
-    // Music + Calls share one visible slot (indices 3 & 4 -> the same position), so every index
-    // above that shared slot maps one lower. With Chats first, the shared slot is at index 3.
-    private static int indexToPosition(int index) {
-        return index > 3 ? index - 1 : index;
+    private int positionOf(int kind) {
+        for (int i = 0; i < kinds.length; i++) {
+            if (kinds[i] == kind) return i;
+        }
+        return -1;
+    }
+
+    private int kindAt(int position) {
+        return position >= 0 && position < kinds.length ? kinds[position] : -1;
     }
 
     private static final int ANIMATOR_ID_TABS_VISIBLE = 0;
@@ -128,7 +134,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
 
     private IUpdateLayout updateLayout;
-    private boolean dropCallsFragmentAfterPageScroll;
 
     private UpdateLayoutWrapper updateLayoutWrapper;
     private FrameLayout tabsViewWrapper;
@@ -306,6 +311,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public void onResume() {
         super.onResume();
         blur3_updateColors();
+        applyTabsLayout();
+        checkContactsTabBadge();
         checkUnreadCount(true);
         requestFullUnreadRecount();
 
@@ -330,51 +337,23 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4));
         tabsView.setMaxWidth(dp(328 + DialogsActivity.MAIN_TABS_MARGIN * 2));
 
-        tabs = new GlassTabView[6];
-        tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
-        tabs[INDEX_REELS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.REELS, R.string.MainTabsReels);
-        // Svipe: this tab is a video surface now — its empty state is a mixed feed (horizontal
-        // long-form + vertical reels), so it is labelled "Video" and wears a YouTube-style play badge
-        // instead of "Search" and a magnifier. Typing still opens the full search experience.
-        tabs[INDEX_SEARCH] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.VIDEO, R.string.MainTabsVideo);
-        tabs[INDEX_MUSIC] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.MUSIC, R.string.MainTabsMusic);
-        tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
-        tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
-        tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
-        tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
-        tabs[INDEX_PROFILE].setOnLongClickListener(this::openAccountSelector);
-
-        tabsView.addTabToIgnoreClick(tabs[INDEX_REELS]);
-        tabsView.addTabToIgnoreClick(tabs[INDEX_CHATS]);
-        tabsView.addTabToIgnoreClick(tabs[INDEX_SEARCH]);
-        tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
-        tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
-
-        for (int index = 0; index < tabs.length; index++) {
-            final GlassTabView view = tabs[index];
-
-            final int position = indexToPosition(index);
-            tabs[index].setOnClickListener(v -> {
-                if (viewPager.isManualScrolling() || viewPager.isTouch()) {
-                    return;
-                }
-
-                if (viewPager.getCurrentPosition() == position) {
-                    final BaseFragment fragment = getCurrentVisibleFragment();
-                    if (fragment instanceof MainTabsActivity.TabFragmentDelegate) {
-                        ((MainTabsActivity.TabFragmentDelegate) fragment).onParentScrollToTop();
-                    }
-                    return;
-                }
-
-                selectTab(position, true);
-                viewPager.scrollToPosition(position);
-            });
-
-            tabsView.addView(tabs[index]);
-            tabsView.setViewVisible(view, true, false);
+        tabs = new GlassTabView[SvipeMainTabs.COUNT];
+        tabs[SvipeMainTabs.CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
+        tabs[SvipeMainTabs.REELS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.REELS, R.string.MainTabsReels);
+        // Svipe: this tab is a video surface — its empty state is a mixed feed (horizontal long-form +
+        // vertical reels), so it is labelled "Video" and wears a YouTube-style play badge instead of
+        // "Search" and a magnifier. Typing still opens the full search experience.
+        tabs[SvipeMainTabs.VIDEO] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.VIDEO, R.string.MainTabsVideo);
+        tabs[SvipeMainTabs.MUSIC] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.MUSIC, R.string.MainTabsMusic);
+        tabs[SvipeMainTabs.NEWS] = createNewsSlotTab(context, getMessagesController().newsFeedAllowed());
+        tabs[SvipeMainTabs.CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+        tabs[SvipeMainTabs.CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
+        tabs[SvipeMainTabs.SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
+        tabs[SvipeMainTabs.PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
+        for (int kind = 0; kind < tabs.length; kind++) {
+            setupTabView(kind);
         }
-        checkUi_callTabVisible(getUserConfig().showCallsTab, false);
+        rebuildTabViews();
 
         selectTab(viewPager.getCurrentPosition(), false);
 
@@ -436,9 +415,16 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         // Not enqueue: the reels feed is what a person opens this app for, so it does not wait out
         // the settle delay. Measured 2026-08-17, that delay was 4.0 s of a 5.0 s wait for a request
         // the network answered in 631 ms.
-        SvipeWarmup.enqueueNow("reels", SvipeReelWarmer::warm);
-        SvipeWarmup.enqueue("video", SvipeVideoWarmer::warm);
-        SvipeWarmup.enqueue("music", SvipeMusicWarmer::warm);
+        // Only the tabs the user shows: a hidden tab is opened rarely, from a menu, and costs nothing.
+        if (positionOf(SvipeMainTabs.REELS) >= 0) {
+            SvipeWarmup.enqueueNow("reels", SvipeReelWarmer::warm);
+        }
+        if (positionOf(SvipeMainTabs.VIDEO) >= 0) {
+            SvipeWarmup.enqueue("video", SvipeVideoWarmer::warm);
+        }
+        if (positionOf(SvipeMainTabs.MUSIC) >= 0) {
+            SvipeWarmup.enqueue("music", SvipeMusicWarmer::warm);
+        }
         SvipeWarmup.start(currentAccount);
         // Drain whatever performance samples the last session left on disk, then keep a slow
         // heartbeat so a user who just reads their chats still reports what they measured.
@@ -482,16 +468,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.menu_call_create, getString(R.string.GroupCallCreate2), () -> CallLogActivity.openCreateCall(this));
-        if (getUserConfig().showCallsTab) {
+        if (kinds.length > 1) {
             o.add(R.drawable.msg_archive_hide, getString(R.string.HideCallTab), () -> {
                 getUserConfig().setShowCallsTab(false);
-                checkUi_callTabVisible(false, true);
-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
-            });
-        } else {
-            o.add(R.drawable.menu_add_tab_24, getString(R.string.GroupCallShowInMainTabs), () -> {
-                getUserConfig().setShowCallsTab(true);
-                checkUi_callTabVisible(true, true);
+                SvipeMainTabs.setVisible(currentAccount, SvipeMainTabs.CALLS, false);
                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
             });
         }
@@ -635,15 +615,19 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void openFolder(int folderId) {
-        if (viewPager.getCurrentPosition() == POSITION_CHATS && dialogsActivity != null) {
+        final int chatsPosition = positionOf(SvipeMainTabs.CHATS);
+        if (chatsPosition < 0) {
+            return;
+        }
+        if (viewPager.getCurrentPosition() == chatsPosition && dialogsActivity != null) {
             dialogsActivity.scrollToFolder(folderId);
         } else {
             if (dialogsActivity == null) {
                 prepareDialogsActivity(null);
             }
             pendingFolderId = folderId;
-            selectTab(POSITION_CHATS, true);
-            viewPager.scrollToPosition(POSITION_CHATS);
+            selectTab(chatsPosition, true);
+            viewPager.scrollToPosition(chatsPosition);
         }
     }
 
@@ -780,14 +764,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
-            if (currentPosition != POSITION_CALLS_OR_MUSIC && dropCallsFragmentAfterPageScroll) {
-                dropFragmentAtPosition(POSITION_CALLS_OR_MUSIC);
-                dropCallsFragmentAfterPageScroll = false;
+            final int profilePosition = positionOf(SvipeMainTabs.PROFILE);
+            if (profilePosition >= 0 && currentPosition != profilePosition) {
+                dropFragmentAtPosition(profilePosition);
             }
-            if (currentPosition != POSITION_PROFILE) {
-                dropFragmentAtPosition(POSITION_PROFILE);
-            }
-            if (pendingFolderId != null && currentPosition == POSITION_CHATS && dialogsActivity != null) {
+            if (pendingFolderId != null && currentPosition == positionOf(SvipeMainTabs.CHATS) && dialogsActivity != null) {
                 dialogsActivity.scrollToFolder(pendingFolderId);
                 pendingFolderId = null;
             }
@@ -815,12 +796,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     @Override
     protected int getFragmentsCount() {
-        return TABS_COUNT;
+        return kinds.length;
     }
 
     @Override
     protected int getStartPosition() {
-        return POSITION_CHATS;
+        return 0;
     }
 
     private DialogsActivity dialogsActivity;
@@ -845,51 +826,59 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             bundle = new Bundle();
         }
 
+        kinds = SvipeMainTabs.visibleKinds(currentAccount);
+        final int chatsPosition = positionOf(SvipeMainTabs.CHATS);
+        if (chatsPosition < 0) {
+            // Chats is hidden: the caller still gets a list to configure, it is simply not a tab.
+            return new DialogsActivity(bundle);
+        }
         bundle.putBoolean("hasMainTabs", true);
         dialogsActivity = new DialogsActivity(bundle);
         dialogsActivity.setMainTabsActivityController(new MainTabsActivityControllerImpl());
-        putFragmentAtPosition(POSITION_CHATS, dialogsActivity);
+        putFragmentAtPosition(chatsPosition, dialogsActivity);
         return dialogsActivity;
     }
 
     @Override
     protected BaseFragment createBaseFragmentAt(int position) {
-        if (position == POSITION_REELS) {
-            Bundle args = new Bundle();
-            args.putBoolean("hasMainTabs", true);
-            ReelsActivity reels = new ReelsActivity(args);
-            // Let the reels pinch-zoom hide the floating bottom tab bar so the video rises above it.
-            reels.setMainTabsActivityController(new MainTabsActivityControllerImpl());
-            return reels;
-        } else if (position == POSITION_SEARCH) {
-            Bundle args = new Bundle();
-            args.putBoolean("hasMainTabs", true);
-            return new SvipeSearchActivity(args);
-        } else if (position == POSITION_CALLS_OR_MUSIC) {
-            if (getUserConfig().showCallsTab) {
-                Bundle args = new Bundle();
-                args.putBoolean("needFinishFragment", false);
-                args.putBoolean("hasMainTabs", true);
-                return new CallLogActivity(args);
+        final int kind = kindAt(position);
+        final Bundle args = new Bundle();
+        args.putBoolean("hasMainTabs", true);
+        switch (kind) {
+            case SvipeMainTabs.CHATS:
+                dialogsActivity = new DialogsActivity(args);
+                dialogsActivity.setMainTabsActivityController(new MainTabsActivityControllerImpl());
+                return dialogsActivity;
+            case SvipeMainTabs.REELS: {
+                ReelsActivity reels = new ReelsActivity(args);
+                // Let the reels pinch-zoom hide the floating bottom tab bar so the video rises above it.
+                reels.setMainTabsActivityController(new MainTabsActivityControllerImpl());
+                return reels;
             }
-            Bundle args = new Bundle();
-            args.putBoolean("hasMainTabs", true);
-            return new MusicActivity(args);
-        } else if (position == POSITION_CHATS) {
-            Bundle args = new Bundle();
-            args.putBoolean("hasMainTabs", true);
-            dialogsActivity = new DialogsActivity(args);
-            dialogsActivity.setMainTabsActivityController(new MainTabsActivityControllerImpl());
-            return dialogsActivity;
-        } else if (position == POSITION_PROFILE) {
-            Bundle args = new Bundle();
-            args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
-            args.putBoolean("my_profile", true);
-            // args.putBoolean("expandPhoto", true);
-            args.putBoolean("hasMainTabs", true);
-            return new ProfileActivity(args);
+            case SvipeMainTabs.VIDEO:
+                return new SvipeSearchActivity(args);
+            case SvipeMainTabs.MUSIC:
+                return new MusicActivity(args);
+            case SvipeMainTabs.NEWS:
+                if (newsTabShown) {
+                    return new NewsActivity(args);
+                }
+                // fall through: Contacts, as upstream shows them when News is not offered
+            case SvipeMainTabs.CONTACTS:
+                args.putBoolean("needPhonebook", true);
+                args.putBoolean("needFinishFragment", false);
+                return new ContactsActivity(args);
+            case SvipeMainTabs.CALLS:
+                args.putBoolean("needFinishFragment", false);
+                return new CallLogActivity(args);
+            case SvipeMainTabs.SETTINGS:
+                return new SettingsActivity(args);
+            case SvipeMainTabs.PROFILE:
+            default:
+                args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
+                args.putBoolean("my_profile", true);
+                return new ProfileActivity(args);
         }
-        return null;
     }
 
     public DialogsActivity getDialogsActivity() {
@@ -901,19 +890,178 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     public GlassTabView[] tabs;
 
     public void selectTab(int position, boolean animated) {
-        for (int a = 0; a < tabs.length; a++) {
-            GlassTabView tab = tabs[a];
-            tab.setSelected(indexToPosition(a) == position, animated);
+        if (tabs == null) return;
+        for (int kind = 0; kind < tabs.length; kind++) {
+            GlassTabView tab = tabs[kind];
+            tab.setSelected(positionOf(kind) == position, animated);
         }
     }
 
     public void setGestureSelectedOverride(float animatedPosition, boolean allow) {
-        for (int index = 0; index < tabs.length; index++) {
-            final int position = indexToPosition(index);
-            final float visibility = Math.max(0, 1f - Math.abs(position - animatedPosition));
-            tabs[index].setGestureSelectedOverride(visibility, allow);
+        for (int kind = 0; kind < tabs.length; kind++) {
+            final int position = positionOf(kind);
+            final float visibility = position < 0 ? 0 : Math.max(0, 1f - Math.abs(position - animatedPosition));
+            tabs[kind].setGestureSelectedOverride(visibility, allow);
         }
         tabsView.invalidate();
+    }
+
+    /** Switches to the tab of this kind (a hidden tab's menu item, a link). False when it is not shown. */
+    public boolean selectKind(int kind) {
+        final int position = positionOf(kind);
+        if (position < 0 || viewPager == null) {
+            return false;
+        }
+        if (viewPager.getCurrentPosition() != position) {
+            selectTab(position, true);
+            viewPager.scrollToPosition(position);
+        }
+        return true;
+    }
+
+    private GlassTabView createNewsSlotTab(Context context, boolean news) {
+        return news
+            ? GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.NEWS, R.string.NewsTitle)
+            : GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+    }
+
+    private void setupTabView(int kind) {
+        final GlassTabView view = tabs[kind];
+        if (kind == SvipeMainTabs.CHATS) {
+            view.setOnLongClickListener(this::openFoldersSelector);
+        } else if (kind == SvipeMainTabs.CALLS) {
+            view.setOnLongClickListener(this::openCallsSelector);
+        } else if (kind == SvipeMainTabs.PROFILE) {
+            view.setOnLongClickListener(this::openAccountSelector);
+        } else if (kind == SvipeMainTabs.CONTACTS || kind == SvipeMainTabs.NEWS && !newsTabShown) {
+            view.setOnLongClickListener(this::openContactsSelector);
+        }
+        tabsView.addTabToIgnoreClick(view);
+        view.setOnClickListener(v -> {
+            if (viewPager.isManualScrolling() || viewPager.isTouch()) {
+                return;
+            }
+            final int position = positionOf(kind);
+            if (position < 0) {
+                return;
+            }
+            if (viewPager.getCurrentPosition() == position) {
+                final BaseFragment fragment = getCurrentVisibleFragment();
+                if (fragment instanceof MainTabsActivity.TabFragmentDelegate) {
+                    ((MainTabsActivity.TabFragmentDelegate) fragment).onParentScrollToTop();
+                }
+                return;
+            }
+
+            selectTab(position, true);
+            viewPager.scrollToPosition(position);
+        });
+    }
+
+    /** The tab bar shows the shown kinds, in their order. */
+    private void rebuildTabViews() {
+        if (tabsView == null || tabs == null) return;
+        tabsView.removeAllViews();
+        for (int kind : kinds) {
+            final GlassTabView view = tabs[kind];
+            AndroidUtilities.removeFromParent(view);
+            tabsView.addView(view);
+            tabsView.setViewVisible(view, true, false);
+        }
+    }
+
+    /**
+     * Follows the saved layout (SvipeMainTabs) and the News slot (the news_feed config): pages of a
+     * kind still shown keep their fragment at its new position, the others are dropped, and the pager
+     * stays on the tab it showed (or the first one, when that tab went away).
+     */
+    private void applyTabsLayout() {
+        final int[] newKinds = SvipeMainTabs.visibleKinds(currentAccount);
+        final boolean news = getMessagesController().newsFeedAllowed();
+        final boolean newsChanged = news != newsTabShown;
+        if (java.util.Arrays.equals(newKinds, kinds) && !newsChanged) {
+            return;
+        }
+        final int currentKind = viewPager != null ? kindAt(viewPager.getCurrentPosition()) : -1;
+
+        // Drop the pages that are no longer tabs (or whose kind changed: the News slot).
+        final ArrayList<Integer> positions = new ArrayList<>();
+        for (int a = 0; a < fragmentsArr.size(); a++) positions.add(fragmentsArr.keyAt(a));
+        final android.util.SparseArray<FragmentState> kept = new android.util.SparseArray<>();
+        for (int position : positions) {
+            final int kind = kindAt(position);
+            int newPosition = -1;
+            for (int i = 0; i < newKinds.length; i++) if (newKinds[i] == kind) newPosition = i;
+            if (kind == SvipeMainTabs.NEWS && newsChanged) newPosition = -1;
+            if (newPosition < 0) {
+                final FragmentState state = fragmentsArr.get(position);
+                if (state != null && state.fragment == dialogsActivity) {
+                    dialogsActivity = null;
+                }
+                dropFragmentAtPosition(position);
+            } else {
+                kept.put(newPosition, fragmentsArr.get(position));
+            }
+        }
+        fragmentsArr.clear();
+        for (int a = 0; a < kept.size(); a++) fragmentsArr.put(kept.keyAt(a), kept.valueAt(a));
+
+        kinds = newKinds;
+        if (newsChanged) {
+            newsTabShown = news;
+            if (tabs != null && fragmentView != null) {
+                AndroidUtilities.removeFromParent(tabs[SvipeMainTabs.NEWS]);
+                tabs[SvipeMainTabs.NEWS] = createNewsSlotTab(fragmentView.getContext(), news);
+                setupTabView(SvipeMainTabs.NEWS);
+                tabs[SvipeMainTabs.NEWS].updateColorsLottie();
+            }
+        }
+        if (fragmentView == null || viewPager == null) {
+            return;
+        }
+        rebuildTabViews();
+        int position = positionOf(currentKind);
+        if (position < 0) position = 0;
+        viewPager.setPosition(position);
+        viewPager.rebuild(false);
+        selectTab(position, false);
+        checkUnreadCount(false);
+        checkContactsTabBadge();
+        checkUi_fadeView();
+    }
+
+    private void checkContactsTabBadge() {
+        if (tabs == null) {
+            return;
+        }
+        final boolean hasPermission = ContactsController.hasContactsPermission();
+        if (hasPermission) {
+            MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts2", true).apply();
+        }
+        final boolean badge = UserConfig.getInstance(currentAccount).syncContacts && !hasPermission && MessagesController.getGlobalNotificationsSettings().getBoolean("askAboutContacts2", true);
+        tabs[SvipeMainTabs.CONTACTS].setCounter(badge ? "!" : null, true, true);
+        tabs[SvipeMainTabs.NEWS].setCounter(badge && !newsTabShown ? "!" : null, true, true);
+    }
+
+    public boolean openContactsSelector(View anchor) {
+        if (getContext() == null || getParentActivity() == null) return false;
+        final ItemOptions o = ItemOptions.makeOptions(this, anchor);
+        o.add(R.drawable.msg_contact_add, getString(R.string.NewContact), () -> {
+            new NewContactBottomSheet(this, getContext()).show();
+        });
+        o.add(R.drawable.msg_calls, getString(R.string.VoipChatRecentCalls), () -> {
+            Bundle args = new Bundle();
+            args.putBoolean("needFinishFragment", false);
+            presentFragment(new CallLogActivity(args));
+        });
+        o.setBlur(true);
+        o.translate(0, -dp(4));
+        o.setGravity(Gravity.LEFT);
+        final ShapeDrawable bg = Theme.createRoundRectDrawable(dp(28), getThemedColor(Theme.key_windowBackgroundWhite));
+        bg.getPaint().setShadowLayer(dp(6), 0, dp(1), Theme.multAlpha(0xFF000000, 0.15f));
+        o.setScrimViewBackground(bg);
+        o.show();
+        return true;
     }
 
 
@@ -1051,16 +1199,11 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
         } else if (id == NotificationCenter.needSetDayNightTheme) {
             clearAllHiddenFragments();
-        } else if (id == NotificationCenter.callTabsVisibleToggled) {
-            final boolean callTabsVisible = getUserConfig().showCallsTab;
-            checkUi_callTabVisible(callTabsVisible, true);
-            if (viewPager != null && viewPager.getCurrentPosition() == POSITION_CALLS_OR_MUSIC) {
-                viewPager.scrollToPosition(POSITION_CHATS);
-                selectTab(POSITION_CHATS, true);
-                dropCallsFragmentAfterPageScroll = true;
-            } else {
-                dropFragmentAtPosition(POSITION_CALLS_OR_MUSIC);
-            }
+        } else if (id == NotificationCenter.callTabsVisibleToggled || id == NotificationCenter.appConfigUpdated || id == NotificationCenter.currentUserPremiumStatusChanged) {
+            // the Calls tab shown or hidden from the Calls screen, or news_feed changed (or Premium, for "premium")
+            applyTabsLayout();
+        } else if (id == NotificationCenter.contactsPermissionBadgeCheck) {
+            checkContactsTabBadge();
         } else if (id == NotificationCenter.mainUserInfoChanged) {
             if (tabs != null && tabs[INDEX_PROFILE] != null) {
                 tabs[INDEX_PROFILE].updateUserAvatar(currentAccount);
@@ -1082,9 +1225,15 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             .add(NotificationCenter.mainUserInfoChanged)
             .add(NotificationCenter.contactsPermissionBadgeCheck)
             .add(NotificationCenter.callTabsVisibleToggled)
+            .add(NotificationCenter.appConfigUpdated)
+            .add(NotificationCenter.currentUserPremiumStatusChanged)
             .addGlobal(NotificationCenter.appUpdateAvailable)
             .addGlobal(NotificationCenter.appUpdateLoading)
             .addGlobal(NotificationCenter.needSetDayNightTheme);
+
+        // The pages are made from these two; applyTabsLayout() keeps them, the tabs and the pages together.
+        newsTabShown = getMessagesController().newsFeedAllowed();
+        kinds = SvipeMainTabs.visibleKinds(currentAccount);
 
         return super.onFragmentCreate();
     }
@@ -1116,7 +1265,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         }
 
         final float animatedPosition = viewPager.getPositionAnimated();
-        final float isProfile = 1f - MathUtils.clamp(Math.abs(POSITION_PROFILE - animatedPosition), 0, 1);
+        final int profilePosition = positionOf(SvipeMainTabs.PROFILE);
+        final float isProfile = profilePosition < 0 ? 0 : 1f - MathUtils.clamp(Math.abs(profilePosition - animatedPosition), 0, 1);
         final float hide = 1f - AndroidUtilities.getNavigationBarThirdButtonsFactor(0, 1f, navigationBarHeight);
         float alpha = (1f - isProfile * hide) * animatorTabsVisible.getFloatValue();
         if (tabletLayout) {
@@ -1142,13 +1292,6 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.setEnabled(factor > 1);
         tabsView.setAlpha(factor);
         tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
-    }
-
-    private void checkUi_callTabVisible(boolean callTabsVisible, boolean animated) {
-        if (tabsView != null) {
-            tabsView.setViewVisible(tabs[INDEX_MUSIC], !callTabsVisible, animated);
-            tabsView.setViewVisible(tabs[INDEX_CALLS], callTabsVisible, animated);
-        }
     }
 
     @Override
@@ -1221,6 +1364,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
                 if (getContext() == null || tabs == null) return;
 
                 final View v = tabs[INDEX_PROFILE];
+                if (v.getParent() == null) return; // no Profile tab to point at
                 final float translate = (contentView.getWidth() - ((tabsView.getX() + v.getX()) + v.getWidth()) + v.getWidth() / 2f) / AndroidUtilities.density;
 
                 accountSwitchHint = new HintView2(getContext(), HintView2.DIRECTION_BOTTOM);

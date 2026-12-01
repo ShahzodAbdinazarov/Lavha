@@ -157,6 +157,11 @@ public class ReelsActivity extends BaseFragment implements NotificationCenter.No
     // where the floating Telegram bottom tab bar is absent. Posts comments into the current
     // reel's channel post discussion thread (the same input as the linked discussion chat).
     private boolean discoverSeed;
+    // Svipe: opened on its own from the hidden tabs' ⋮ menu (the user hid the Lavha tab): no tab bar
+    // under it, a back button over it.
+    private boolean standalone;
+    // As the Lavha tab: the ⋮ with the tabs the user hid, top right over the video.
+    private ImageView svipeTabsMore;
     private ChatActivityEnterView reelEnterView;      // the real Telegram input bar
     private FrameLayout reelDisabledBar;              // shown when the current post has comments off
     // Resolved discussion thread root for the CURRENT reel; rebuilt every time the pager moves.
@@ -448,12 +453,15 @@ public class ReelsActivity extends BaseFragment implements NotificationCenter.No
         // Search-seeded player (opened from the Explore grid via ofDiscoverSeed): no floating tab bar,
         // so we host a persistent native discussion-comment input at the bottom instead.
         discoverSeed = getArguments() != null && getArguments().getLong("seed_channel", 0) != 0;
+        standalone = !discoverSeed && getArguments() != null && getArguments().getBoolean("standalone", false);
 
         // Keep all overlay UI above the floating native bottom tab bar (height 72dp + nav bar).
         // In the search-seeded player there is no tab bar; the input bar lives there instead, so the
         // reel overlays only need to clear the input bar height + nav bar.
         if (discoverSeed) {
             bottomInset = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(COMMENT_BAR_HEIGHT_DP + 4);
+        } else if (standalone) {
+            bottomInset = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(24);
         } else {
             bottomInset = AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(88);
         }
@@ -614,7 +622,7 @@ public class ReelsActivity extends BaseFragment implements NotificationCenter.No
         // When opened from the Search Explore grid (seeded), this is a presented fragment — show a
         // back button at the top-left to return to Search (the reels tab itself has none), and host
         // the persistent native discussion-comment input at the bottom.
-        if (discoverSeed) {
+        if (discoverSeed || standalone) {
             ImageView backButton = new ImageView(context);
             BackDrawable backDrawable = new BackDrawable(false);
             backDrawable.setColor(0xFFFFFFFF);
@@ -625,7 +633,14 @@ public class ReelsActivity extends BaseFragment implements NotificationCenter.No
             backLp.topMargin = AndroidUtilities.statusBarHeight + AndroidUtilities.dp(6);
             root.addView(backButton, backLp);
 
-            createReelEnterView(context);
+            if (discoverSeed) {
+                createReelEnterView(context);
+            }
+        } else if (getArguments() != null && getArguments().getBoolean("hasMainTabs", false)) {
+            svipeTabsMore = org.telegram.svipe.SvipeMainTabs.createMoreButton(context, this, true);
+            FrameLayout.LayoutParams moreLp = LayoutHelper.createFrame(48, 48, Gravity.TOP | Gravity.RIGHT, 0, 0, 6, 0);
+            moreLp.topMargin = AndroidUtilities.statusBarHeight + AndroidUtilities.dp(6);
+            root.addView(svipeTabsMore, moreLp);
         }
         return fragmentView;
     }
@@ -3590,6 +3605,7 @@ public class ReelsActivity extends BaseFragment implements NotificationCenter.No
     @Override
     public void onResume() {
         super.onResume();
+        org.telegram.svipe.SvipeMainTabs.updateMoreButton(svipeTabsMore, this);
         if (currentPlayer != null && !userPaused) {
             currentPlayer.play();
             watchStartMs = System.currentTimeMillis();

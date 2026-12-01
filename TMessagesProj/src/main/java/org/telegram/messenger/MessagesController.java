@@ -21974,10 +21974,8 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The news_feed app config: the News main tab offered to this user (else Contacts, and the optional Calls tab, as before it). */
     public boolean newsFeedAllowed() {
-        // Svipe: the main tabs are Svipe's own five and upstream's News tab (NewsActivity) has no slot
-        // in them, so News is off for every user. Otherwise channels would get an "Add to News" join
-        // button that files them into a feed the app cannot open, and the Calls tab would yield to it.
-        if (true) return false;
+        // Svipe: News has its place in the user's tabs again (SvipeMainTabs; reachable from the hidden
+        // tabs' ⋮ menu when the user hid it), so the server's own gate decides, as upstream.
         final String v = config.newsFeed.get();
         if (v == null) return false;
         switch (v) {
@@ -21993,7 +21991,8 @@ public class MessagesController extends BaseController implements NotificationCe
 
     /** The Calls main tab takes the place of Settings: the user turned it on, and News are not there instead. */
     public boolean callsTabShown() {
-        return getUserConfig().showCallsTab && !newsFeedAllowed();
+        // Svipe: whether Calls is one of the tabs is the user's tab layout.
+        return org.telegram.svipe.SvipeMainTabs.isVisible(currentAccount, org.telegram.svipe.SvipeMainTabs.CALLS);
     }
 
     /** The speech_to_text app config: on-device speech recognition offered to this user. */

@@ -12552,4 +12552,10 @@
     <string name="VideoPlayerLiveCaptions">Live Captions</string>
     <string name="VideoPlayerLiveCaptionsOn">Enabled</string>
     <string name="VideoPlayerLiveCaptionsOff">Disabled</string>
+    <string name="SvipeMainTabs">Bottom tabs</string>
+    <string name="SvipeMainTabsHeader">Tabs in the bottom bar</string>
+    <string name="SvipeMainTabsInfo">Turn a tab off to hide it from the bottom bar: hidden tabs stay one tap away in the ⋮ menu at the top of every tab. Drag ≡ to change the order.</string>
+    <string name="SvipeMainTabsLastOne">At least one tab must stay in the bottom bar.</string>
+    <string name="SvipeMainTabsTelegram">Use Telegram\'s tabs</string>
+    <string name="SvipeMainTabsSvipe">Use Svipe\'s tabs</string>
 </resources>

@@ -135,6 +135,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
     private boolean onlyUsers;
     private boolean needPhonebook;
     public boolean hasMainTabs;
+    private static final int SVIPE_TABS_MORE = 0x5F7900;
+    private org.telegram.ui.ActionBar.SimpleActionBarMenuItem svipeTabsMore;
     private boolean destroyAfterSelect;
     private boolean returnAsResult;
     private boolean createSecretChat;
@@ -341,6 +343,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         if (!createSecretChat && !returnAsResult) {
             sortItem = menu.addItem(sort_button, sortByName ? R.drawable.msg_contacts_time : R.drawable.msg_contacts_name);
             sortItem.setContentDescription(getString(R.string.AccDescrContactSorting));
+        }
+        // Svipe: as a main tab, a ⋮ with the tabs the user hid (shown only while any is hidden).
+        if (hasMainTabs) {
+            svipeTabsMore = org.telegram.svipe.SvipeMainTabs.addMoreItem(menu, SVIPE_TABS_MORE, this);
         }
 
         listView = new RecyclerListView(context);
@@ -1065,6 +1071,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
 
     @Override
     public void onResume() {
+        org.telegram.svipe.SvipeMainTabs.syncMoreItem(svipeTabsMore, this);
         super.onResume();
         if (listViewAdapter != null) {
             listViewAdapter.notifyDataSetChanged();

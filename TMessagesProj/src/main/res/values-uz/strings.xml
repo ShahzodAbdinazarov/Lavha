@@ -511,4 +511,10 @@
     <string name="SvipeApkSentViaSvipe">APK fayl Svipe orqali yuborilmoqda.</string>
     <string name="SvipeApkDownloadingForSvipe">APK fayl Svipe orqali yuborish uchun yuklab olinmoqda.</string>
     <string name="SvipeApkDownloadFailed">APK faylni yuklab bo\'lmadi, shuning uchun u yuborilmadi.</string>
+    <string name="SvipeMainTabs">Pastki tablar</string>
+    <string name="SvipeMainTabsHeader">Pastki paneldagi tablar</string>
+    <string name="SvipeMainTabsInfo">Tabni pastki paneldan yashirish uchun uni o\'chiring: yashirilgan tablar har bir tab tepasidagi ⋮ menyusida qoladi. Tartibni o\'zgartirish uchun ≡ ni suring.</string>
+    <string name="SvipeMainTabsLastOne">Pastki panelda kamida bitta tab qolishi kerak.</string>
+    <string name="SvipeMainTabsTelegram">Telegram tablarini qo\'llash</string>
+    <string name="SvipeMainTabsSvipe">Svipe tablarini qo\'llash</string>
 </resources>

@@ -141,6 +141,13 @@ public class MusicActivity extends BaseFragment implements NotificationCenter.No
     private static final int PLAY_WINDOW = 60;
 
     private boolean hasMainTabs;
+    private org.telegram.ui.ActionBar.ActionBarMenuItem svipeTabsMore;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        org.telegram.svipe.SvipeMainTabs.updateMoreButton(svipeTabsMore, this);
+    }
     private int additionNavigationBarHeight;
 
     private FrameLayout root;
@@ -511,6 +518,12 @@ public class MusicActivity extends BaseFragment implements NotificationCenter.No
             fragmentSearchField.setupBlurredBackground(iBlur3FactoryLiquidGlass.create(fragmentSearchField, BlurredBackgroundProviderImpl.topPanel(getResourceProvider())));
         }
         searchContainer.addView(fragmentSearchField, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.TOP, 7, 0, 7, 0));
+        // Svipe: as a main tab, the ⋮ with the tabs the user hid sits in the pill, as in the Video tab.
+        if (hasMainTabs) {
+            svipeTabsMore = org.telegram.svipe.SvipeMainTabs.createPillMoreItem(context, this);
+            fragmentSearchField.addAdditionalIcon(svipeTabsMore);
+            fragmentSearchField.updateColors();
+        }
 
         // Standard Telegram now-playing bar — the same one the chats/search list uses. It sits in a
         // fixed slot right under the floating search field and opens the full native player on tap.

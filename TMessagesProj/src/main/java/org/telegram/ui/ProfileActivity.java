@@ -9857,6 +9857,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     @Override
     public void onResume() {
+        if (hasMainTabs && myProfile && otherItem != null) {
+            org.telegram.svipe.SvipeMainTabs.syncSubItems(otherItem, this);
+        }
         super.onResume();
         if (sharedMediaLayout != null) {
             sharedMediaLayout.onResume();
@@ -12750,6 +12753,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             otherItem.showSubItem(add_photo);
             otherItem.hideSubItem(edit_avatar);
             otherItem.hideSubItem(delete_avatar);
+        }
+        // Svipe: the own profile as a main tab lists the tabs the user hid, one tap away.
+        if (hasMainTabs && myProfile) {
+            org.telegram.svipe.SvipeMainTabs.addSubItems(otherItem, this);
         }
 
         isCallAvailable = callItemVisible;
