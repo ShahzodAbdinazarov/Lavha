@@ -499,7 +499,7 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
         if (org.telegram.svipe.SvipeApkGuard.isBlockedMessage(messageObject)) {
             // Svipe: a blocked APK keeps its row in file lists (so pages and counts stay right) but loses
             // its name, icon, thumbnail and caption: only the warning title is left.
-            nameTextView.setText(org.telegram.svipe.SvipeApkGuard.previewText());
+            nameTextView.setText(org.telegram.svipe.SvipeApkGuard.previewText(messageObject));
             extTextView.setText("");
             thumbImageView.setVisibility(INVISIBLE);
             thumbImageView.setImageBitmap(null);

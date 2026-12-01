@@ -16751,7 +16751,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         needReplyImage = false;
                         hasReplyQuote = false;
                         isReplyQuote = false;
-                        stringFinalText = org.telegram.svipe.SvipeApkGuard.previewText();
+                        stringFinalText = messageObject.replyMessageObject != null
+                                ? org.telegram.svipe.SvipeApkGuard.previewText(messageObject.replyMessageObject)
+                                : org.telegram.svipe.SvipeApkGuard.previewText(messageObject.messageOwner.reply_to.reply_media.document.id);
                     } else if (messageObject.messageOwner.reply_to != null && (messageObject.messageOwner.reply_to.flags & 2048) != 0 && messageObject.replyMessageObject != null && MessageObject.getMedia(messageObject.replyMessageObject) instanceof TLRPC.TL_messageMediaToDo) {
                         TLRPC.TodoItem task = MessageObject.findTodoItem(messageObject.replyMessageObject, messageObject.messageOwner.reply_to.todo_item_id);
                         if (task != null) {

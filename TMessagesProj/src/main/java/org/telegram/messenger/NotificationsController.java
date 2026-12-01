@@ -262,6 +262,8 @@ public class NotificationsController extends BaseController implements Notificat
 
         AndroidUtilities.runOnUIThread(() -> {
             getNotificationCenter().addObserver(this, NotificationCenter.fileLoaded);
+            // Svipe: an APK verdict can arrive after its notification was posted (svipeApkRefreshNotifications).
+            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.svipeApkVerdictUpdated);
         });
     }
 
@@ -2019,9 +2021,10 @@ public class NotificationsController extends BaseController implements Notificat
             if (messageObject.messageOwner != null && messageObject.messageOwner.rich_message != null) {
                 return messageObject.messageText.toString();
             }
+            messageObject.svipeApkNotifState = org.telegram.svipe.SvipeApkGuard.notificationState(messageObject);
             if (org.telegram.svipe.SvipeApkGuard.isCut(messageObject)) {
                 // Svipe: a blocked APK is announced only by the warning title - never its file name or caption.
-                return org.telegram.svipe.SvipeApkGuard.previewText();
+                return org.telegram.svipe.SvipeApkGuard.previewText(messageObject);
             }
             if (dialogPreviewEnabled && (chat_id == 0 && fromId != 0 && preferences.getBoolean("EnablePreviewAll", true) || chat_id != 0 && (!isChannel && preferences.getBoolean("EnablePreviewGroup", true) || isChannel && preferences.getBoolean("EnablePreviewChannel", true)))) {
                 if (messageObject.messageOwner instanceof TLRPC.TL_messageService) {
@@ -2692,11 +2695,12 @@ public class NotificationsController extends BaseController implements Notificat
         }
 
         String msg = null;
+        messageObject.svipeApkNotifState = org.telegram.svipe.SvipeApkGuard.notificationState(messageObject);
         if (DialogObject.isEncryptedDialog(dialogId)) {
             msg = LocaleController.getString(R.string.YouHaveNewMessage);
         } else if (org.telegram.svipe.SvipeApkGuard.isCut(messageObject)) {
             // Svipe: a blocked APK is announced only by the warning title - never its file name or caption.
-            final String warning = org.telegram.svipe.SvipeApkGuard.previewText();
+            final String warning = org.telegram.svipe.SvipeApkGuard.previewText(messageObject);
             if (chatId == 0 || chat == null || ChatObject.isChannel(chat) && !chat.megagroup) {
                 msg = LocaleController.formatString(R.string.NotificationMessageText, name, warning);
             } else {
@@ -3440,6 +3444,49 @@ public class NotificationsController extends BaseController implements Notificat
                     showOrUpdateNotification(true);
                 }
             });
+        } else if (id == NotificationCenter.svipeApkVerdictUpdated) {
+            notificationsQueue.postRunnable(this::svipeApkRefreshNotifications);
+        }
+    }
+
+    /**
+     * Svipe: an APK's verdict changed after its notification was already on screen — the commonest
+     * order of events, since the message arrives first and the lookup answers a moment later. Rebuild
+     * the posted notifications so the file name and caption are replaced by the warning line (or come
+     * back, when a block was lifted).
+     *
+     * <p>Cheap on purpose: a walk over the pushed messages comparing two ints, and a rebuild only when
+     * a pushed APK (or a sibling in its album) now reads differently from what was posted. The rebuild
+     * is silent — no sound, no vibration, the same notification ids.
+     */
+    private void svipeApkRefreshNotifications() {
+        if (pushMessages.isEmpty()) {
+            return;
+        }
+        boolean changed = false;
+        // APKs first: refreshing one is what files its album as blocked, which the second pass reads.
+        for (int i = 0; i < pushMessages.size(); i++) {
+            final MessageObject m = pushMessages.get(i);
+            if (!org.telegram.svipe.SvipeApkGuard.isApkMessage(m)) {
+                continue;
+            }
+            final int now = org.telegram.svipe.SvipeApkGuard.notificationState(m);
+            if (now != Math.max(0, m.svipeApkNotifState)) {
+                org.telegram.svipe.SvipeApkGuard.refresh(m);
+                changed = true;
+            }
+        }
+        for (int i = 0; i < pushMessages.size(); i++) {
+            final MessageObject m = pushMessages.get(i);
+            if (m.getGroupId() == 0 || org.telegram.svipe.SvipeApkGuard.isApkMessage(m)) {
+                continue;
+            }
+            if (org.telegram.svipe.SvipeApkGuard.notificationState(m) != Math.max(0, m.svipeApkNotifState)) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            showOrUpdateNotification(false);
         }
     }
 

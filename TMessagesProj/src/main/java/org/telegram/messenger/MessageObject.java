@@ -266,6 +266,12 @@ public class MessageObject {
     public boolean isRestrictedMessage;
     /** Svipe: this message was replaced by the APK-safety warning card (see SvipeApkGuard). */
     public boolean svipeApkBlocked;
+    /**
+     * Svipe: what this message's notification text last showed for the APK guard — 0 own content,
+     * 1 virus line, 2 gambling line; -1 never rendered. NotificationsController compares it with
+     * SvipeApkGuard.notificationState() to rebuild a posted notification only when that changed.
+     */
+    public int svipeApkNotifState = -1;
     public long loadedFileSize;
     public boolean forceExpired;
     public long actionDeleteGroupEventId = -1;

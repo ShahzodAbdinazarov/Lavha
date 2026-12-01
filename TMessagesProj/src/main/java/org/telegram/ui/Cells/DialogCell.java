@@ -5800,7 +5800,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
      */
     private static String svipeRestrictionReason(MessageObject message) {
         if (org.telegram.svipe.SvipeApkGuard.isCut(message)) {
-            return org.telegram.svipe.SvipeApkGuard.previewText();
+            return org.telegram.svipe.SvipeApkGuard.previewText(message);
         }
         return MessagesController.getInstance(message.currentAccount).getRestrictionReason(message.messageOwner.restriction_reason);
     }

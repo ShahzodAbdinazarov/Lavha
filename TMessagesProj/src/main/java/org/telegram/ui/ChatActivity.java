@@ -1261,7 +1261,10 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_EDIT = 12;
     public final static int OPTION_SVIPE_HISTORY = 991; // Svipe — open edit-history bottom sheet
     public final static int OPTION_SVIPE_WATCH = 992; // Svipe — open this video in our long-form watch page
-    public final static int OPTION_SVIPE_APK_MARK = 993; // Svipe — owner marks/unmarks an APK as malware
+    public final static int OPTION_SVIPE_APK_MARK = 993; // Svipe — owner marks an APK as malware
+    public final static int OPTION_SVIPE_APK_GAMBLING = 994; // Svipe — owner marks an APK as a gambling app
+    public final static int OPTION_SVIPE_APK_CLEAN = 995; // Svipe — owner's "not a virus" (allowlist)
+    public final static int OPTION_SVIPE_APK_CLEAR = 996; // Svipe — owner takes their own APK mark back
     public final static int OPTION_PIN = 13;
     public final static int OPTION_UNPIN = 14;
     public final static int OPTION_ADD_CONTACT = 15;
@@ -15958,7 +15961,7 @@ public class ChatActivity extends BaseFragment implements
                 final SimpleTextView replyObjectHintTextView = replyLayout.current().objHint;
 
                 String restrictionReason = org.telegram.svipe.SvipeApkGuard.isCut(messageObjectToReply)
-                        ? org.telegram.svipe.SvipeApkGuard.previewText() // Svipe: never quote a blocked APK's own content
+                        ? org.telegram.svipe.SvipeApkGuard.previewText(messageObjectToReply) // Svipe: never quote a blocked APK's own content
                         : MessagesController.getInstance(currentAccount).getRestrictionReason(messageObjectToReply.messageOwner.restriction_reason);
                 chatActivityEnterView.setForceShowSendButton(false, false);
                 CharSequence name = null;
@@ -30486,7 +30489,7 @@ public class ChatActivity extends BaseFragment implements
                 pinnedMessageObject.updateTranslation(false);
                 if (org.telegram.svipe.SvipeApkGuard.isCut(pinnedMessageObject)) {
                     // Svipe: a pinned blocked APK shows only the warning title.
-                    pinnedText = org.telegram.svipe.SvipeApkGuard.previewText();
+                    pinnedText = org.telegram.svipe.SvipeApkGuard.previewText(pinnedMessageObject);
                 } else if (pinnedMessageObject.type == MessageObject.TYPE_MUSIC) {
                     pinnedText = String.format("%s - %s", pinnedMessageObject.getMusicAuthor(), pinnedMessageObject.getMusicTitle());
                 } else if (pinnedMessageObject.type == MessageObject.TYPE_POLL) {
@@ -32997,17 +33000,26 @@ public class ChatActivity extends BaseFragment implements
                 icons.add(at, R.drawable.msg_played);
             }
 
-            // Svipe — the owner's accounts can call an APK malware for everybody, or take that back.
-            if (selectedObject != null && org.telegram.svipe.SvipeApkGuard.isModerator(currentAccount)
-                    && org.telegram.svipe.SvipeApkGuard.isApkMessage(selectedObject)) {
+            // Svipe — the owner's accounts judge an APK for everybody: virus, gambling, "not a virus",
+            // or take their own mark back. Only the actions that change something for this file.
+            if (selectedObject != null) {
                 int at = options.indexOf(OPTION_DELETE);
                 if (at < 0) {
                     at = options.size();
                 }
-                final boolean marked = org.telegram.svipe.SvipeApkGuard.isMarkedByOwner(selectedObject);
-                items.add(at, LocaleController.getString(marked ? R.string.SvipeApkUnmarkVirus : R.string.SvipeApkMarkVirus));
-                options.add(at, OPTION_SVIPE_APK_MARK);
-                icons.add(at, marked ? R.drawable.msg_block2 : R.drawable.msg_report);
+                for (String action : org.telegram.svipe.SvipeApkGuard.moderatorActions(currentAccount, selectedObject)) {
+                    final int option;
+                    switch (action) {
+                        case org.telegram.svipe.SvipeApkGuard.ACTION_VIRUS: option = OPTION_SVIPE_APK_MARK; break;
+                        case org.telegram.svipe.SvipeApkGuard.ACTION_GAMBLING: option = OPTION_SVIPE_APK_GAMBLING; break;
+                        case org.telegram.svipe.SvipeApkGuard.ACTION_CLEAN: option = OPTION_SVIPE_APK_CLEAN; break;
+                        default: option = OPTION_SVIPE_APK_CLEAR; break;
+                    }
+                    items.add(at, LocaleController.getString(org.telegram.svipe.SvipeApkGuard.actionLabel(action, selectedObject)));
+                    options.add(at, option);
+                    icons.add(at, org.telegram.svipe.SvipeApkGuard.actionIcon(action));
+                    at++;
+                }
             }
 
             if (selectedObject != null && selectedObject.isHiddenSensitive() && !selectedObject.isMediaSpoilersRevealed) {
@@ -33034,7 +33046,8 @@ public class ChatActivity extends BaseFragment implements
                 // it (plus the owner's own mark/unmark tool) - no forward, copy, save, share, reply, pin.
                 for (int i = 0; i < options.size(); ++i) {
                     final int option = options.get(i);
-                    if (option != OPTION_DELETE && option != OPTION_SVIPE_APK_MARK) {
+                    if (option != OPTION_DELETE && option != OPTION_SVIPE_APK_MARK && option != OPTION_SVIPE_APK_GAMBLING
+                            && option != OPTION_SVIPE_APK_CLEAN && option != OPTION_SVIPE_APK_CLEAR) {
                         options.remove(i);
                         items.remove(i);
                         icons.remove(i);
@@ -35411,17 +35424,15 @@ public class ChatActivity extends BaseFragment implements
                 org.telegram.svipe.video.SvipeVideoOpen.open(this, video, svipeWatchOpenFromRect(video));
                 break;
             }
-            case OPTION_SVIPE_APK_MARK: { // Svipe — owner's verdict on an APK, for everybody
-                final MessageObject apk = selectedObject;
-                final boolean malicious = !org.telegram.svipe.SvipeApkGuard.isMarkedByOwner(apk);
-                org.telegram.svipe.SvipeApkGuard.mark(currentAccount, apk, malicious, ok -> {
-                    if (ok) {
-                        BulletinFactory.of(this).createSimpleBulletin(R.raw.info,
-                                LocaleController.getString(malicious ? R.string.SvipeApkMarked : R.string.SvipeApkUnmarked)).show();
-                    } else {
-                        BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.SvipeApkMarkFailed)).show();
-                    }
-                });
+            case OPTION_SVIPE_APK_MARK: // Svipe — owner's verdict on an APK, for everybody, after a confirm
+            case OPTION_SVIPE_APK_GAMBLING:
+            case OPTION_SVIPE_APK_CLEAN:
+            case OPTION_SVIPE_APK_CLEAR: {
+                final String action = option == OPTION_SVIPE_APK_MARK ? org.telegram.svipe.SvipeApkGuard.ACTION_VIRUS
+                        : option == OPTION_SVIPE_APK_GAMBLING ? org.telegram.svipe.SvipeApkGuard.ACTION_GAMBLING
+                        : option == OPTION_SVIPE_APK_CLEAN ? org.telegram.svipe.SvipeApkGuard.ACTION_CLEAN
+                        : org.telegram.svipe.SvipeApkGuard.ACTION_CLEAR;
+                org.telegram.svipe.SvipeApkGuard.confirmAndMark(this, currentAccount, selectedObject, action);
                 break;
             }
             case OPTION_RETRY: {

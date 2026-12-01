@@ -124,10 +124,14 @@ public final class SvipeApkGuard {
     /** doc_ids the server told us it already has a hash for, plus the ones we reported ourselves. */
     private static final LinkedHashSet<Long> reported = new LinkedHashSet<>();
     /**
-     * doc_id -> who called it malicious, when that was not a scanner: "lure" (the message is dressed up
-     * as pictures), "campaign" (the same words carried known malware), "owner" (marked by hand). These
-     * are the verdicts that can be taken back, so they are re-asked like the others, and the warning
-     * says which of them it was instead of claiming an antivirus database.
+     * doc_id -> who decided, when that was not a scanner: "lure" (the message is dressed up as
+     * pictures), "campaign" (the same words carried known malware), "gambling" (a betting / casino app,
+     * from its name or text), "owner" / "owner_gambling" (marked by hand), "owner_clean" (the owner's
+     * "not a virus"). These are the verdicts that can be taken back, so they are re-asked like the
+     * others, and the warning says which of them it was instead of claiming an antivirus database.
+     *
+     * <p>Gambling arrives as verdict {@code malicious} — the only blocking verdict apps released before
+     * the category know — and the category lives here, in the source.
      */
     private static final LinkedHashMap<Long, String> sources = new LinkedHashMap<>();
     /** doc_id -> {caption, sender}: what the server's lure rules read before any download. */
@@ -254,15 +258,19 @@ public final class SvipeApkGuard {
         }
     }
 
-    /** Album / document-group ids that carried a blocked APK: the group's shared caption is cut too. */
-    private static final Set<Long> blockedGroups =
-            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /**
+     * Album / document-group id -> the blocked APK it carried: the group's shared caption is cut too,
+     * and a sibling's preview names the same kind of block (virus or gambling) as the APK itself.
+     */
+    private static final Map<Long, Long> blockedGroups =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<>());
 
     /** Called by MessageObject the moment a message is turned into the warning card. */
     public static void noteBlocked(MessageObject messageObject) {
         if (messageObject != null && messageObject.messageOwner != null
                 && messageObject.messageOwner.grouped_id != 0) {
-            blockedGroups.add(messageObject.messageOwner.grouped_id);
+            final TLRPC.Document doc = messageObject.getDocument();
+            blockedGroups.put(messageObject.messageOwner.grouped_id, doc != null ? doc.id : 0L);
         }
     }
 
@@ -272,7 +280,7 @@ public final class SvipeApkGuard {
             return false;
         }
         final long g = messageObject.messageOwner.grouped_id;
-        return g != 0 && blockedGroups.contains(g);
+        return g != 0 && blockedGroups.containsKey(g);
     }
 
     /**
@@ -293,10 +301,76 @@ public final class SvipeApkGuard {
                 || isBlockedDoc(messageObject.getDocument()));
     }
 
-    /** The one line that stands for a blocked message wherever a preview of it is drawn. */
+    /** The virus line, for a caller that holds no message. Prefer {@link #previewText(MessageObject)}. */
     public static String previewText() {
-        return "🛡 " + org.telegram.messenger.LocaleController.getString(
+        return previewText(0L);
+    }
+
+    /**
+     * The one line that stands for a cut message wherever a preview of it is drawn — dialog list,
+     * notifications, reply and pinned previews, file lists. Names the kind of block: a gambling app
+     * is not called a virus. A clean sibling of a blocked APK takes the APK's line.
+     */
+    public static String previewText(MessageObject messageObject) {
+        long docId = 0;
+        if (messageObject != null) {
+            final TLRPC.Document doc = messageObject.getDocument();
+            if (doc != null && isApk(doc)) {
+                docId = doc.id;
+            } else if (messageObject.messageOwner != null && messageObject.messageOwner.grouped_id != 0) {
+                final Long d = blockedGroups.get(messageObject.messageOwner.grouped_id);
+                docId = d != null ? d : 0L;
+            }
+        }
+        return previewText(docId);
+    }
+
+    /** {@link #previewText(MessageObject)} for a bare document id. */
+    public static String previewText(long docId) {
+        if (isGamblingDoc(docId)) {
+            return "\uD83C\uDFB0 " + org.telegram.messenger.LocaleController.getString(
+                    org.telegram.messenger.R.string.SvipeApkGamblingTitle);
+        }
+        return "\uD83D\uDEE1 " + org.telegram.messenger.LocaleController.getString(
                 org.telegram.messenger.R.string.SvipeApkBlockedTitle);
+    }
+
+    /** True when this document is blocked as a gambling app (by the rule or by the owner). */
+    public static boolean isGamblingDoc(long docId) {
+        if (docId == 0) {
+            return false;
+        }
+        load();
+        synchronized (verdicts) {
+            final String src = sources.get(docId);
+            return "gambling".equals(src) || "owner_gambling".equals(src);
+        }
+    }
+
+    /**
+     * What a notification currently shows for this message: 0 its own content, 1 the virus line, 2 the
+     * gambling line. Read from the verdict cache, so it is current even when the message object still
+     * carries the state it was built with — which is exactly the comparison NotificationsController
+     * makes to decide whether a posted notification has to be rebuilt.
+     */
+    public static int notificationState(MessageObject messageObject) {
+        if (messageObject == null) {
+            return 0;
+        }
+        final TLRPC.Document doc = messageObject.getDocument();
+        long docId;
+        if (isApkMessage(messageObject)) {
+            if (!isBlockedDoc(doc)) {
+                return 0;
+            }
+            docId = doc.id;
+        } else if (inBlockedGroup(messageObject)) {
+            final Long d = blockedGroups.get(messageObject.messageOwner.grouped_id);
+            docId = d != null ? d : 0L;
+        } else {
+            return 0;
+        }
+        return isGamblingDoc(docId) ? 2 : 1;
     }
 
     /** True when the file stays reachable but the message has to carry a warning line. */
@@ -533,9 +607,13 @@ public final class SvipeApkGuard {
     public static CharSequence blockedText(long docId) {
         final android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
 
-        final String title = org.telegram.messenger.LocaleController.getString(
-                org.telegram.messenger.R.string.SvipeApkBlockedTitle);
-        sb.append("\uD83D\uDEE1 ").append(title);
+        final boolean gambling = isGamblingDoc(docId);
+        final String title = org.telegram.messenger.LocaleController.getString(gambling
+                ? org.telegram.messenger.R.string.SvipeApkGamblingTitle
+                : org.telegram.messenger.R.string.SvipeApkBlockedTitle);
+        // A slot machine for gambling, the shield for malware: the two are blocked for different
+        // reasons, and the card says which before the reader gets to the words.
+        sb.append(gambling ? "\uD83C\uDFB0 " : "\uD83D\uDEE1 ").append(title);
         final int titleEnd = sb.length();
         sb.setSpan(new org.telegram.ui.Components.TypefaceSpan(AndroidUtilities.bold()), 0, titleEnd,
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -544,8 +622,9 @@ public final class SvipeApkGuard {
                                 org.telegram.ui.ActionBar.Theme.key_text_RedBold)),
                 0, titleEnd, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
-        sb.append("\n").append(org.telegram.messenger.LocaleController.getString(
-                org.telegram.messenger.R.string.SvipeApkBlocked));
+        sb.append("\n").append(org.telegram.messenger.LocaleController.getString(gambling
+                ? org.telegram.messenger.R.string.SvipeApkGambling
+                : org.telegram.messenger.R.string.SvipeApkBlocked));
 
         final int detailStart = sb.length();
         sb.append("\n").append(evidenceLine(docId));
@@ -580,6 +659,14 @@ public final class SvipeApkGuard {
             return org.telegram.messenger.LocaleController.getString(
                     org.telegram.messenger.R.string.SvipeApkBlockedOwner);
         }
+        if ("gambling".equals(source)) {
+            return org.telegram.messenger.LocaleController.getString(
+                    org.telegram.messenger.R.string.SvipeApkGamblingAuto);
+        }
+        if ("owner_gambling".equals(source)) {
+            return org.telegram.messenger.LocaleController.getString(
+                    org.telegram.messenger.R.string.SvipeApkGamblingOwner);
+        }
         if (ev == null || ev[0] <= 0 || ev[1] <= 0) {
             return org.telegram.messenger.LocaleController.getString(
                     org.telegram.messenger.R.string.SvipeApkBlockedListed);
@@ -588,10 +675,12 @@ public final class SvipeApkGuard {
                 org.telegram.messenger.R.string.SvipeApkBlockedEngines, ev[0], ev[1]);
     }
 
-    /** Remembers a revocable source for a malicious verdict; true when that changes the warning's text. */
+    /** Remembers a revocable source; true when that changes what the warning or the menu says. */
     private static boolean noteSource(long docId, String verdict, String source) {
         final boolean revocable = "malicious".equals(verdict)
-                && ("lure".equals(source) || "campaign".equals(source) || "owner".equals(source));
+                && ("lure".equals(source) || "campaign".equals(source) || "owner".equals(source)
+                    || "gambling".equals(source) || "owner_gambling".equals(source))
+                || "clean".equals(verdict) && "owner_clean".equals(source);
         synchronized (verdicts) {
             final String old = revocable ? sources.put(docId, source) : sources.remove(docId);
             while (sources.size() > MAX_CACHED) {
@@ -606,18 +695,158 @@ public final class SvipeApkGuard {
         return prefs().getBoolean(KEY_MODERATOR + account, false);
     }
 
-    /** True when this message's file currently carries the owner's own mark. */
-    public static boolean isMarkedByOwner(MessageObject messageObject) {
+    /** Moderator actions, as the server names them (POST /v1/apk/mark {action}). */
+    public static final String ACTION_VIRUS = "malicious";
+    public static final String ACTION_GAMBLING = "gambling";
+    public static final String ACTION_CLEAN = "clean";
+    public static final String ACTION_CLEAR = "clear";
+
+    /** The owner's own mark on this message's file — "owner", "owner_gambling", "owner_clean" — or null. */
+    public static String ownerMark(MessageObject messageObject) {
         if (!isApkMessage(messageObject)) {
-            return false;
+            return null;
         }
+        load();
         synchronized (verdicts) {
-            return "owner".equals(sources.get(messageObject.getDocument().id));
+            final String src = sources.get(messageObject.getDocument().id);
+            return src != null && src.startsWith("owner") ? src : null;
         }
     }
 
-    /** The owner marks (or unmarks) this APK as malware for everybody. {@code done} gets the outcome. */
-    public static void mark(int account, MessageObject messageObject, boolean malicious, Utilities.Callback<Boolean> done) {
+    /**
+     * The moderator actions that mean something for this file right now, in menu order. Nothing that
+     * would leave the file exactly as it is: no "mark as virus" on a file already shown as a virus, no
+     * "not a virus" on one nothing warns about.
+     */
+    public static List<String> moderatorActions(int account, MessageObject messageObject) {
+        final List<String> out = new ArrayList<>();
+        if (!isModerator(account) || !isApkMessage(messageObject)) {
+            return out;
+        }
+        final long docId = messageObject.getDocument().id;
+        final String mark = ownerMark(messageObject);
+        final int v = verdict(messageObject);
+        final boolean gambling = v == MALICIOUS && isGamblingDoc(docId);
+        if (mark != null) {
+            out.add(ACTION_CLEAR);
+            if (!"owner".equals(mark)) out.add(ACTION_VIRUS);
+            if (!"owner_gambling".equals(mark)) out.add(ACTION_GAMBLING);
+            return out;
+        }
+        if (v != CLEAN) {
+            out.add(ACTION_CLEAN);  // lift a block or a caution: "not a virus" / "not gambling"
+        }
+        if (v != MALICIOUS || gambling) out.add(ACTION_VIRUS);
+        if (!gambling) out.add(ACTION_GAMBLING);
+        return out;
+    }
+
+    /** The menu line for one moderator action on this message. */
+    public static int actionLabel(String action, MessageObject messageObject) {
+        final String mark = ownerMark(messageObject);
+        final boolean gambling = isApkMessage(messageObject) && isGamblingDoc(messageObject.getDocument().id);
+        switch (action) {
+            case ACTION_VIRUS:
+                return org.telegram.messenger.R.string.SvipeApkMarkVirus;
+            case ACTION_GAMBLING:
+                return org.telegram.messenger.R.string.SvipeApkMarkGambling;
+            case ACTION_CLEAN:
+                return gambling ? org.telegram.messenger.R.string.SvipeApkMarkNotGambling
+                        : org.telegram.messenger.R.string.SvipeApkMarkClean;
+            default:
+                if ("owner_gambling".equals(mark)) return org.telegram.messenger.R.string.SvipeApkUnmarkGambling;
+                if ("owner_clean".equals(mark)) return org.telegram.messenger.R.string.SvipeApkUnmarkClean;
+                return org.telegram.messenger.R.string.SvipeApkUnmarkVirus;
+        }
+    }
+
+    /** The menu icon for one moderator action. */
+    public static int actionIcon(String action) {
+        switch (action) {
+            case ACTION_VIRUS: return org.telegram.messenger.R.drawable.msg_report;
+            case ACTION_GAMBLING: return org.telegram.messenger.R.drawable.msg_block;
+            case ACTION_CLEAN: return org.telegram.messenger.R.drawable.msg_markread;
+            default: return org.telegram.messenger.R.drawable.msg_reset;
+        }
+    }
+
+    /**
+     * Ask first, then act. Every moderator action changes what EVERY Svipe user sees for this file, so
+     * none of them happens on one tap: the dialog names the file and says what will happen to it, and
+     * the button that blocks is red.
+     */
+    public static void confirmAndMark(org.telegram.ui.ActionBar.BaseFragment fragment, int account,
+                                      MessageObject messageObject, String action) {
+        if (fragment == null || fragment.getParentActivity() == null || !isApkMessage(messageObject)) {
+            return;
+        }
+        String name = FileLoader.getDocumentFileName(messageObject.getDocument());
+        if (TextUtils.isEmpty(name)) {
+            name = "APK";
+        }
+        final int title, body, button, done;
+        final boolean blocks;
+        switch (action) {
+            case ACTION_VIRUS:
+                title = org.telegram.messenger.R.string.SvipeApkConfirmVirusTitle;
+                body = org.telegram.messenger.R.string.SvipeApkConfirmVirus;
+                button = org.telegram.messenger.R.string.SvipeApkConfirmBlock;
+                done = org.telegram.messenger.R.string.SvipeApkMarked;
+                blocks = true;
+                break;
+            case ACTION_GAMBLING:
+                title = org.telegram.messenger.R.string.SvipeApkConfirmGamblingTitle;
+                body = org.telegram.messenger.R.string.SvipeApkConfirmGambling;
+                button = org.telegram.messenger.R.string.SvipeApkConfirmBlock;
+                done = org.telegram.messenger.R.string.SvipeApkMarkedGambling;
+                blocks = true;
+                break;
+            case ACTION_CLEAN:
+                title = org.telegram.messenger.R.string.SvipeApkConfirmCleanTitle;
+                body = org.telegram.messenger.R.string.SvipeApkConfirmClean;
+                button = org.telegram.messenger.R.string.SvipeApkConfirmCleanButton;
+                done = org.telegram.messenger.R.string.SvipeApkMarkedClean;
+                blocks = false;
+                break;
+            default:
+                title = org.telegram.messenger.R.string.SvipeApkConfirmClearTitle;
+                body = org.telegram.messenger.R.string.SvipeApkConfirmClear;
+                button = org.telegram.messenger.R.string.SvipeApkConfirmClearButton;
+                done = org.telegram.messenger.R.string.SvipeApkMarkRemoved;
+                blocks = false;
+                break;
+        }
+        final org.telegram.ui.ActionBar.Theme.ResourcesProvider rp = fragment.getResourceProvider();
+        final org.telegram.ui.ActionBar.AlertDialog.Builder b =
+                new org.telegram.ui.ActionBar.AlertDialog.Builder(fragment.getParentActivity(), rp);
+        b.setTitle(org.telegram.messenger.LocaleController.getString(title));
+        b.setMessage(org.telegram.messenger.LocaleController.formatString(body, name));
+        b.setNegativeButton(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.Cancel), null);
+        b.setPositiveButton(org.telegram.messenger.LocaleController.getString(button), (dialog, which) ->
+                mark(account, messageObject, action, ok -> {
+                    if (ok) {
+                        org.telegram.ui.Components.BulletinFactory.of(fragment).createSimpleBulletin(
+                                org.telegram.messenger.R.raw.info,
+                                org.telegram.messenger.LocaleController.getString(done)).show();
+                    } else {
+                        org.telegram.ui.Components.BulletinFactory.of(fragment).createErrorBulletin(
+                                org.telegram.messenger.LocaleController.getString(
+                                        org.telegram.messenger.R.string.SvipeApkMarkFailed)).show();
+                    }
+                }));
+        final org.telegram.ui.ActionBar.AlertDialog dialog = b.create();
+        fragment.showDialog(dialog);
+        if (blocks) {
+            final android.view.View ok = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (ok instanceof android.widget.TextView) {
+                ((android.widget.TextView) ok).setTextColor(org.telegram.ui.ActionBar.Theme.getColor(
+                        org.telegram.ui.ActionBar.Theme.key_text_RedBold, rp));
+            }
+        }
+    }
+
+    /** The owner's verdict on this APK, for everybody: one of the ACTION_* values. {@code done} gets the outcome. */
+    public static void mark(int account, MessageObject messageObject, String action, Utilities.Callback<Boolean> done) {
         if (!isApkMessage(messageObject)) {
             done.run(false);
             return;
@@ -630,7 +859,10 @@ public final class SvipeApkGuard {
             }
             final JSONObject body = new JSONObject();
             try {
-                body.put("doc_id", docId).put("malicious", malicious);
+                // `malicious` too, so a server that predates `action` still does the right thing for
+                // a virus mark and its removal.
+                body.put("doc_id", docId).put("action", action)
+                        .put("malicious", ACTION_VIRUS.equals(action) || ACTION_GAMBLING.equals(action));
             } catch (Exception ignore) {
             }
             SvipeApi.post("/v1/apk/mark", body, token, (res, code, err) -> {
@@ -695,8 +927,13 @@ public final class SvipeApkGuard {
         final org.telegram.ui.ActionBar.AlertDialog.Builder b =
                 new org.telegram.ui.ActionBar.AlertDialog.Builder(activity, resourcesProvider);
         if (v == MALICIOUS) {
-            b.setTitle(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SvipeApkBlockedTitle));
-            b.setMessage(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.SvipeApkBlockedDetail));
+            final boolean gambling = isGamblingDoc(messageObject.getDocument().id);
+            b.setTitle(org.telegram.messenger.LocaleController.getString(gambling
+                    ? org.telegram.messenger.R.string.SvipeApkGamblingTitle
+                    : org.telegram.messenger.R.string.SvipeApkBlockedTitle));
+            b.setMessage(org.telegram.messenger.LocaleController.getString(gambling
+                    ? org.telegram.messenger.R.string.SvipeApkGamblingDetail
+                    : org.telegram.messenger.R.string.SvipeApkBlockedDetail));
             b.setPositiveButton(org.telegram.messenger.LocaleController.getString(org.telegram.messenger.R.string.OK), null);
             b.show();
             return true;
@@ -839,7 +1076,9 @@ public final class SvipeApkGuard {
             // The reply carries the verdict this very report produced — including the case that
             // matters most, where the manifest this device just read is what condemned the file.
             noteEvidence(docId, res);
-            if (put(docId, parseVerdict(res.optString("verdict", "unknown")))) {
+            final boolean sourceChanged = noteSource(docId, res.optString("verdict", "unknown"),
+                    res.optString("source", ""));
+            if (put(docId, parseVerdict(res.optString("verdict", "unknown"))) | sourceChanged) {
                 persist();
                 AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance()
                         .postNotificationName(NotificationCenter.svipeApkVerdictUpdated));
