@@ -78,6 +78,7 @@ public final class SvipeMainTabs {
     public static final String KEY_LAYOUT = "layout";
     /** Which default the layout started from: "svipe" or "telegram" (for diagnosis only). */
     private static final String KEY_ORIGIN = "origin";
+    private static final String KEY_FIX_NEWS_SLOT = "fix_news_slot";
 
     /** Sub-item ids in the ⋮ menus: clear of every id the tab screens use themselves. */
     private static final int SUB_ITEM_BASE = 0x5F7A00;
@@ -132,6 +133,17 @@ public final class SvipeMainTabs {
         final String stored = p.getString(KEY_LAYOUT, null);
         if (stored != null) {
             entries = parse(stored);
+            // 1.3.35 gave existing users News in Video's slot even when the server offers no News,
+            // which shows Contacts there instead. Untouched layouts of that kind get Video back, once.
+            if (!p.getBoolean(KEY_FIX_NEWS_SLOT, false)) {
+                p.edit().putBoolean(KEY_FIX_NEWS_SLOT, true).apply();
+                if ("svipe".equals(p.getString(KEY_ORIGIN, null))
+                        && stored.equals(layoutString(svipeDefaultWithNews()))
+                        && !MessagesController.getInstance(UserConfig.selectedAccount).newsFeedAllowed()) {
+                    entries = svipeDefault();
+                    save(null);
+                }
+            }
             return;
         }
         final boolean existing = hasPriorSvipeUse();
@@ -139,14 +151,18 @@ public final class SvipeMainTabs {
         save(existing ? "svipe" : "telegram");
     }
 
-    private static void save(String origin) {
+    private static String layoutString(ArrayList<Entry> list) {
         final StringBuilder sb = new StringBuilder();
-        for (Entry e : entries) {
+        for (Entry e : list) {
             if (sb.length() > 0) sb.append(',');
             if (!e.visible) sb.append('-');
             sb.append(NAMES[e.kind]);
         }
-        final SharedPreferences.Editor editor = prefs().edit().putString(KEY_LAYOUT, sb.toString());
+        return sb.toString();
+    }
+
+    private static void save(String origin) {
+        final SharedPreferences.Editor editor = prefs().edit().putString(KEY_LAYOUT, layoutString(entries));
         if (origin != null) {
             editor.putString(KEY_ORIGIN, origin);
         }
@@ -194,15 +210,26 @@ public final class SvipeMainTabs {
 
     /** Svipe's layout for its existing users: Chats, Lavha, News, Music, Profile. */
     public static ArrayList<Entry> svipeDefault() {
+        return svipeDefault(MessagesController.getInstance(UserConfig.selectedAccount).newsFeedAllowed());
+    }
+
+    /** The layout 1.3.35 wrote for existing users, News regardless of the server. */
+    private static ArrayList<Entry> svipeDefaultWithNews() {
+        return svipeDefault(true);
+    }
+
+    private static ArrayList<Entry> svipeDefault(boolean news) {
         // Before this, Calls took Music's slot for a user who turned the Calls tab on; keep that.
         final boolean calls = UserConfig.getInstance(UserConfig.selectedAccount).showCallsTab;
+        // News stands in Video's old slot only when the server offers it. Without News the NEWS kind
+        // would show Telegram's fallback, Contacts — never a Svipe tab — so Video keeps its place.
         final ArrayList<Entry> out = new ArrayList<>();
         out.add(new Entry(CHATS, true));
         out.add(new Entry(REELS, true));
-        out.add(new Entry(NEWS, true));
+        out.add(new Entry(news ? NEWS : VIDEO, true));
         out.add(new Entry(calls ? CALLS : MUSIC, true));
         out.add(new Entry(PROFILE, true));
-        out.add(new Entry(VIDEO, false));
+        out.add(new Entry(news ? VIDEO : NEWS, false));
         out.add(new Entry(calls ? MUSIC : CALLS, false));
         out.add(new Entry(CONTACTS, false));
         out.add(new Entry(SETTINGS, false));
