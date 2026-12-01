@@ -197,6 +197,11 @@ public final class SvipeBrand {
      * single hash lookup and the regex only runs for listed keys.
      */
     public static String apply(String key, String value) {
+        if ("SmartNotificationsInfo".equals(key) && value != null && value.startsWith("%1$d / %2$s")) {
+            // %2$s is already "3 minutes" (formatPluralString), so a pack that appends the unit again
+            // reads "2 / 3 daqiqa daqiqa" — the Uzbek cloud pack does. The base form is all that's needed.
+            return "%1$d / %2$s";
+        }
         if (key == null || value == null || !KEYS.contains(key)) {
             return value;
         }

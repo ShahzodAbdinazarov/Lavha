@@ -316,9 +316,10 @@ public class ProfileNotificationsActivity extends BaseFragment implements Notifi
 
         // Svipe: exceptions inside the exception. The dialog stays unmuted, but the kinds of
         // message listed here arrive silently — someone you want to hear from can still flood you
-        // with forwards. Private chats only: a group's noise is already handled by its own
-        // settings.
-        if (DialogObject.isUserDialog(dialogId) && !DialogObject.isEncryptedDialog(dialogId)) {
+        // with forwards. Groups and channels too: one noisy group is exactly where a per-kind rule
+        // matters. Not inside a forum topic: the notification path reads the rule per dialog
+        // (NotificationsController.kindRule), so a topic-level switch would never fire.
+        if (!DialogObject.isEncryptedDialog(dialogId) && topicId == 0) {
             mutedKinds.clear();
             notifiedKinds.clear();
             for (String kind : NotificationsController.MESSAGE_KINDS) {
