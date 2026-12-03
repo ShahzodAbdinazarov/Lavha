@@ -1759,6 +1759,13 @@ public class DatabaseMigrationHelper {
             database.executeFast("PRAGMA user_version = 185").stepThis().dispose();
             version = 185;
         }
+        // Upstream 13.4.2 numbers this 184 -> 185; Svipe installs already sit at 185, so it runs here as 185 -> 186.
+        if (version == 185) {
+            database.executeFast("CREATE TABLE IF NOT EXISTS news_feed_messages(feed_type INTEGER, pos INTEGER, uid INTEGER, mid INTEGER, date INTEGER, data BLOB, PRIMARY KEY(feed_type, pos));").stepThis().dispose();
+            database.executeFast("CREATE TABLE IF NOT EXISTS news_feed_state(feed_type INTEGER PRIMARY KEY, offset_pos BLOB, read_pos BLOB, updated_at INTEGER);").stepThis().dispose();
+            database.executeFast("PRAGMA user_version = 186").stepThis().dispose();
+            version = 186;
+        }
 
         return version;
     }
