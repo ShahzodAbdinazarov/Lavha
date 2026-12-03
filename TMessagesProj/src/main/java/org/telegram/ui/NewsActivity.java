@@ -135,11 +135,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         hasMainTabs = args != null && args.getBoolean("hasMainTabs", false);
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
-        org.telegram.svipe.SvipeMainTabs.syncMoreItem(svipeTabsMore, this);
-    }
 
     private GlassSourceColor saveInterestsBlurSource;
 
@@ -1086,6 +1081,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     @Override public void onResume() {
         super.onResume();
+        org.telegram.svipe.SvipeMainTabs.syncMoreItem(svipeTabsMore, this); // Svipe: hidden tabs in ⋮
         if (parentLayout == null || !parentLayout.isInPreviewMode()) hidePreviewBlur();
         checkFontSize();
         if (wasSelected && pager != null) {
