@@ -1766,6 +1766,14 @@ public class DatabaseMigrationHelper {
             database.executeFast("PRAGMA user_version = 186").stepThis().dispose();
             version = 186;
         }
+        // Upstream 13.4.4 numbers this 185 -> 186; Svipe installs already sit at 186, so it runs here as 186 -> 187.
+        if (version == 186) {
+            executeTimed(database, "CREATE TABLE IF NOT EXISTS dialog_filter_cache(filter_id INTEGER, did INTEGER, date INTEGER, PRIMARY KEY(filter_id, did));");
+            executeTimed(database, "CREATE INDEX IF NOT EXISTS dialog_filter_cache_idx ON dialog_filter_cache(filter_id, date DESC);");
+            executeTimed(database, "CREATE INDEX IF NOT EXISTS folder_users_date_idx_dialogs ON dialogs(folder_id, date DESC) WHERE did > 0;");
+            database.executeFast("PRAGMA user_version = 187").stepThis().dispose();
+            version = 187;
+        }
 
         return version;
     }
