@@ -6465,7 +6465,7 @@ public class NotificationsController extends BaseController implements Notificat
         return false;
     }
 
-    /** A message is of the "link" kind when it carries a URL — typed, hidden behind text, or previewed. */
+    /** A message is of the "link" kind when it carries a URL (typed, hidden behind text, previewed, or a bare t.me/…) or a @username other than my own. */
     public static boolean carriesLink(MessageObject messageObject) {
         TLRPC.Message msg = messageObject == null ? null : messageObject.messageOwner;
         if (msg == null) {
@@ -6479,6 +6479,62 @@ public class NotificationsController extends BaseController implements Notificat
                 TLRPC.MessageEntity entity = msg.entities.get(i);
                 if (entity instanceof TLRPC.TL_messageEntityUrl
                         || entity instanceof TLRPC.TL_messageEntityTextUrl) {
+                    return true;
+                }
+                // A @username is a link to that account (t.me/username) — except when it is me.
+                if (entity instanceof TLRPC.TL_messageEntityMention
+                        && !isOwnUsername(messageObject.currentAccount, msg.message, entity.offset, entity.length)) {
+                    return true;
+                }
+            }
+        }
+        // A push-built message carries no entities, and a server that did not mark a bare "t.me/x"
+        // would let it through, so read the text itself as well.
+        return textCarriesLink(messageObject.currentAccount, msg.message);
+    }
+
+    private static final java.util.regex.Pattern LINK_IN_TEXT = java.util.regex.Pattern.compile(
+            "(?i)(?:https?://|(?<![\\w.@-])(?:t|telegram)\\.me/|(?<![\\w.@-])www\\.)\\S+");
+    private static final java.util.regex.Pattern USERNAME_IN_TEXT = java.util.regex.Pattern.compile(
+            "(?<![\\w@/.-])@([A-Za-z][A-Za-z0-9_]{3,31})");
+
+    private static boolean textCarriesLink(int account, String text) {
+        if (text == null || text.length() < 4) {
+            return false;
+        }
+        if (LINK_IN_TEXT.matcher(text).find()) {
+            return true;
+        }
+        java.util.regex.Matcher m = USERNAME_IN_TEXT.matcher(text);
+        while (m.find()) {
+            if (!isOwnUsername(account, text, m.start(), m.end() - m.start())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when text[offset, offset+length) is "@" + one of the signed-in account's own usernames. */
+    private static boolean isOwnUsername(int account, String text, int offset, int length) {
+        if (text == null || offset < 0 || length < 2 || offset + length > text.length()) {
+            return false;
+        }
+        TLRPC.User me = UserConfig.getInstance(account).getCurrentUser();
+        if (me == null) {
+            return false;
+        }
+        String mention = text.substring(offset, offset + length);
+        if (mention.charAt(0) != '@') {
+            return false;
+        }
+        mention = mention.substring(1);
+        if (me.username != null && mention.equalsIgnoreCase(me.username)) {
+            return true;
+        }
+        if (me.usernames != null) {
+            for (int i = 0; i < me.usernames.size(); i++) {
+                TLRPC.TL_username u = me.usernames.get(i);
+                if (u != null && u.active && u.username != null && mention.equalsIgnoreCase(u.username)) {
                     return true;
                 }
             }
